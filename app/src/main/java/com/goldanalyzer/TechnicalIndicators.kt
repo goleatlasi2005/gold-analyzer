@@ -176,30 +176,68 @@ object TechnicalIndicators {
             val s = slow[index]
 
             if (f != null && s != null) {
-                f - s
+                (f - s).takeIf { it.isFinite() }
             } else {
                 null
             }
         }
 
+        val signalLine = MutableList<Double?>(values.size) { null }
+
         val validStart = slowPeriod - 1
-        val validLine = line.drop(validStart).filterNotNull()
-        val signalValues = ema(validLine, signalPeriod)
+        var previousSignal: Double? = null
+        val seedValues = mutableListOf<Double>()
+
+        val multiplier = 2.0 / (signalPeriod + 1)
 
         for (i in validStart until values.size) {
+            val macdValue = line[i]
+
+            if (macdValue == null || !macdValue.isFinite()) {
+                previousSignal = null
+                seedValues.clear()
+                continue
+            }
+
+            if (previousSignal == null) {
+                seedValues.add(macdValue)
+
+                if (seedValues.size == signalPeriod) {
+                    val initialSignal =
+                        seedValues.sumOf { it / signalPeriod }
+
+                    if (!initialSignal.isFinite()) {
+                        seedValues.clear()
+                        continue
+                    }
+
+                    previousSignal = initialSignal
+                    signalLine[i] = initialSignal
+                    seedValues.clear()
+                }
+            } else {
+                val nextSignal =
+                    previousSignal +
+                        (macdValue - previousSignal) * multiplier
+
+                if (!nextSignal.isFinite()) {
+                    previousSignal = null
+                    seedValues.clear()
+                    continue
+                }
+
+                previousSignal = nextSignal
+                signalLine[i] = nextSignal
+            }
+        }
+
+        for (i in values.indices) {
             val macdValue = line[i] ?: continue
-            val signalValue =
-                signalValues[i - validStart] ?: continue
+            val signalValue = signalLine[i] ?: continue
 
             val histogram = macdValue - signalValue
 
-            if (
-                !macdValue.isFinite() ||
-                !signalValue.isFinite() ||
-                !histogram.isFinite()
-            ) {
-                continue
-            }
+            if (!histogram.isFinite()) continue
 
             result[i] = MacdPoint(
                 macd = macdValue,
@@ -339,7 +377,6 @@ object TechnicalIndicators {
 
         if (!validValues(trueRanges)) return result
 
-        // مقدار اولیه: میانگین ساده اولین دوره
         var previousAtr = trueRanges
             .take(period)
             .average()
@@ -350,7 +387,6 @@ object TechnicalIndicators {
 
         result[period - 1] = previousAtr
 
-        // هموارسازی Wilder برای کندل‌های بعدی
         for (i in period until candles.size) {
             previousAtr = (
                 previousAtr * (period - 1) + trueRanges[i]
