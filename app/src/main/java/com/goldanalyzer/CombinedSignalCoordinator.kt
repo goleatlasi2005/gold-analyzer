@@ -29,11 +29,21 @@ object CombinedSignalCoordinator {
 
     suspend fun load(
         repository: MarketCandleRepository,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        forceRefresh: Boolean = false
     ): CombinedSignalSnapshot {
 
-        val shortTerm = loadShortTerm(repository, nowMillis)
-        val mediumTerm = loadMediumTerm(repository, nowMillis)
+        val shortTerm = loadShortTerm(
+            repository = repository,
+            nowMillis = nowMillis,
+            forceRefresh = forceRefresh
+        )
+
+        val mediumTerm = loadMediumTerm(
+            repository = repository,
+            nowMillis = nowMillis,
+            forceRefresh = forceRefresh
+        )
 
         return CombinedSignalSnapshot(
             shortTerm = shortTerm,
@@ -44,7 +54,8 @@ object CombinedSignalCoordinator {
 
     suspend fun loadShortTerm(
         repository: MarketCandleRepository,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        forceRefresh: Boolean = false
     ): CombinedPeriodResult = coroutineScope {
 
         val fiveMinute = async {
@@ -53,7 +64,8 @@ object CombinedSignalCoordinator {
                 intervalMinutes = 5,
                 label = "۵ دقیقه",
                 weightPercent = 15,
-                nowMillis = nowMillis
+                nowMillis = nowMillis,
+                forceRefresh = forceRefresh
             )
         }
 
@@ -63,7 +75,8 @@ object CombinedSignalCoordinator {
                 intervalMinutes = 15,
                 label = "۱۵ دقیقه",
                 weightPercent = 30,
-                nowMillis = nowMillis
+                nowMillis = nowMillis,
+                forceRefresh = forceRefresh
             )
         }
 
@@ -73,7 +86,8 @@ object CombinedSignalCoordinator {
                 intervalMinutes = 30,
                 label = "۳۰ دقیقه",
                 weightPercent = 55,
-                nowMillis = nowMillis
+                nowMillis = nowMillis,
+                forceRefresh = forceRefresh
             )
         }
 
@@ -95,7 +109,8 @@ object CombinedSignalCoordinator {
 
     suspend fun loadMediumTerm(
         repository: MarketCandleRepository,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        forceRefresh: Boolean = false
     ): CombinedPeriodResult {
 
         val fourHour = loadTimeframe(
@@ -103,7 +118,8 @@ object CombinedSignalCoordinator {
             intervalMinutes = 240,
             label = "۴ ساعت",
             weightPercent = 30,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            forceRefresh = forceRefresh
         )
 
         val daily = loadTimeframe(
@@ -111,7 +127,8 @@ object CombinedSignalCoordinator {
             intervalMinutes = null,
             label = "روزانه",
             weightPercent = 55,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            forceRefresh = forceRefresh
         )
 
         val oneHour = loadTimeframe(
@@ -119,7 +136,8 @@ object CombinedSignalCoordinator {
             intervalMinutes = 60,
             label = "۱ ساعت",
             weightPercent = 15,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            forceRefresh = forceRefresh
         )
 
         val results = listOf(
@@ -143,14 +161,16 @@ object CombinedSignalCoordinator {
         intervalMinutes: Int?,
         label: String,
         weightPercent: Int,
-        nowMillis: Long
+        nowMillis: Long,
+        forceRefresh: Boolean
     ): CombinedTimeframeResult {
 
         return try {
             val analysis = TimeframeAnalysisStore.getAnalysis(
                 repository = repository,
                 intervalMinutes = intervalMinutes,
-                nowMillis = nowMillis
+                nowMillis = nowMillis,
+                forceRefresh = forceRefresh
             )
 
             CombinedTimeframeResult(
