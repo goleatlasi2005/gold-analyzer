@@ -349,7 +349,7 @@ class XauCandleRepository(
             error("کندل کامل برای تایم‌فریم انتخاب‌شده دریافت نشد")
         }
 
-        CandleSeries(
+                return CandleSeries(
             symbol = "XAUUSD",
             interval = if (intervalMinutes == 0) {
                 "1d"
