@@ -306,7 +306,8 @@ suspend fun refreshXauShortTermCombined() {
         try {
             xauShortTermCombined =
                 CombinedSignalCoordinator.loadShortTerm(
-                    repository = xauCandleRepository
+                    repository = xauCandleRepository,
+forceRefresh = true
                 )
         } catch (e: CancellationException) {
             throw e
@@ -346,8 +347,9 @@ suspend fun refreshXauMediumTermCombined() {
         try {
             xauMediumTermCombined =
                 CombinedSignalCoordinator.loadMediumTerm(
-                    repository = xauCandleRepository
-                )
+    repository = xauCandleRepository,
+    forceRefresh = true
+)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
