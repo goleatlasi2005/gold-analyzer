@@ -695,12 +695,24 @@ LaunchedEffect(selectedMarket) {
     else if (selectedMarket == "انس جهانی طلا") {
         while (true) {
             refreshXauShortTermCombined()
-            // همگام با بسته‌شدن کندل‌های ۵ دقیقه‌ای؛ این زمان‌بندی
-            // بسته‌شدن کندل‌های ۱۵ و ۳۰ دقیقه‌ای را نیز پوشش می‌دهد.
-            delay(delayUntilNextCandleCloseMillis(5))
+            // زمان‌بندی بر اساس زمان آخرین کندل واقعاً تحلیل‌شده است؛
+            // اگر کندل بعدی هنگام دریافت داده بسته شده باشد، سریع دوباره بررسی می‌کنیم.
+            delay(xauCombinedNextAnalysisDelayMillis(xauShortTermCombined))
         }
     }
 }
+
+// به‌روزرسانی خودکار سیگنال ترکیبی میان‌مدت انس
+LaunchedEffect(selectedMarket) {
+    if (selectedMarket == "انس جهانی طلا") {
+        while (true) {
+            refreshXauMediumTermCombined()
+            // زمان‌بندی بر اساس کندل‌های واقعی ۱ ساعته، ۴ ساعته و روزانه است.
+            delay(xauMediumTermCombinedNextAnalysisDelayMillis(xauMediumTermCombined))
+        }
+    }
+}
+
 val ayiarPercent = ayiarQuote?.let {  
     calculatePercentChange(it.currentPrice, it.previousClose)  
 }  
@@ -2699,6 +2711,42 @@ private fun delayUntilNextCandleCloseMillis(intervalMinutes: Int): Long {
     // چند ثانیه فرصت برای نهایی‌شدن و انتشار کندل در منبع داده.
     return remaining + 5_000L
 }
+private fun xauCombinedNextAnalysisDelayMillis(
+    period: CombinedPeriodResult?
+): Long {
+    val lastFiveMinuteClose = period
+        ?.timeframes
+        ?.firstOrNull { it.timeframeLabel == "۵ دقیقه" }
+        ?.lastCandleTime
+
+    return xauCandleCheckDelayMillis(
+        lastCloseTime = lastFiveMinuteClose,
+        intervalMinutes = 5
+    )
+}
+
+private fun xauMediumTermCombinedNextAnalysisDelayMillis(
+    period: CombinedPeriodResult?
+): Long {
+    val timeframeIntervals = listOf(
+        "۱ ساعت" to 60,
+        "۴ ساعت" to 240,
+        "روزانه" to 1440
+    )
+
+    return timeframeIntervals.minOf { (label, intervalMinutes) ->
+        val lastCloseTime = period
+            ?.timeframes
+            ?.firstOrNull { it.timeframeLabel == label }
+            ?.lastCandleTime
+
+        xauCandleCheckDelayMillis(
+            lastCloseTime = lastCloseTime,
+            intervalMinutes = intervalMinutes
+        )
+    }
+}
+
 private fun xauNextAnalysisDelayMillis(
     analysis: TimeframeAnalysis?,
     intervalMinutes: Int
@@ -2708,7 +2756,23 @@ private fun xauNextAnalysisDelayMillis(
         ?.lastOrNull()
         ?.closeTime
 
-    if (lastCloseTime == null || lastCloseTime <= 0L) {
+    return xauCandleCheckDelayMillis(
+        lastCloseTime = lastCloseTime,
+        intervalMinutes = intervalMinutes
+    )
+}
+
+/**
+ * زمان بررسی بعدی را نسبت به آخرین کندل واقعاً دریافت‌شده تعیین می‌کند.
+ * اگر زمان بسته‌شدن کندل بعدی گذشته باشد، به‌جای صبر تا مرز بعدی،
+ * پس از ۱۵ ثانیه دوباره منبع را بررسی می‌کند تا کندل ازدست‌رفته سریع دریافت شود.
+ */
+private fun xauCandleCheckDelayMillis(
+    lastCloseTime: Long?,
+    intervalMinutes: Int,
+    nowMillis: Long = System.currentTimeMillis()
+): Long {
+    if (lastCloseTime == null || lastCloseTime <= 0L || lastCloseTime > nowMillis) {
         return 2 * 60 * 1000L
     }
 
@@ -2717,14 +2781,22 @@ private fun xauNextAnalysisDelayMillis(
         else 1440L
     ) * 60_000L
 
-    val candleAge = System.currentTimeMillis() - lastCloseTime
+    val candleAgeMillis = nowMillis - lastCloseTime
 
-    if (candleAge > durationMillis + 120_000L) {
+    // بازار بسته یا دریافت داده متوقف شده: بررسی دوره‌ای سبک‌تر.
+    if (candleAgeMillis > durationMillis + 120_000L) {
         return 2 * 60 * 1000L
     }
 
-    return delayUntilNextCandleCloseMillis(intervalMinutes)
+    // موعد کندل بعدی رسیده اما هنوز در پاسخ منبع دیده نشده است.
+    if (candleAgeMillis >= durationMillis) {
+        return 15_000L
+    }
+
+    // تا زمان مورد انتظار بسته‌شدن کندل بعدی، با ۵ ثانیه مهلت انتشار.
+    return (durationMillis - candleAgeMillis) + 5_000L
 }
+
 private fun calculatePercentChange(
 current: Double,
 previous: Double?
@@ -3037,3 +3109,4 @@ val uriHandler = LocalUriHandler.current
     )
     }
 }
+
