@@ -2787,9 +2787,8 @@ private fun xauCandleCheckDelayMillis(
 
     // بازار بسته یا دریافت داده متوقف شده: بررسی دوره‌ای سبک‌تر.
     if (candleAgeMillis > durationMillis + 120_000L) {
-    return 10 * 60 * 1000L
-}
-
+    return 2 * 60 * 1000L
+    }
     // موعد کندل بعدی رسیده اما هنوز در پاسخ منبع دیده نشده است.
     if (candleAgeMillis >= durationMillis) {
         return 15_000L
