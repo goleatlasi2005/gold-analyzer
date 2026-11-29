@@ -27,8 +27,8 @@ class XauCandleRepository(
 .readTimeout(20, TimeUnit.SECONDS)
 .writeTimeout(10, TimeUnit.SECONDS)
 .callTimeout(25, TimeUnit.SECONDS)
+        .build()
 ) : MarketCandleRepository {
-
     private data class CacheEntry(
         val series: CandleSeries,
         val savedAt: Long
