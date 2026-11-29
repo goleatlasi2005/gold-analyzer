@@ -23,10 +23,10 @@ import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-.readTimeout(20, TimeUnit.SECONDS)
-.writeTimeout(10, TimeUnit.SECONDS)
-.callTimeout(25, TimeUnit.SECONDS)
+.connectTimeout(8, TimeUnit.SECONDS)
+.readTimeout(12, TimeUnit.SECONDS)
+.writeTimeout(8, TimeUnit.SECONDS)
+.callTimeout(18, TimeUnit.SECONDS)
         .build()
 ) : MarketCandleRepository {
     private data class CacheEntry(
