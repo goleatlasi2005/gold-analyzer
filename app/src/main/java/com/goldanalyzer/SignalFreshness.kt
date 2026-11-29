@@ -1,8 +1,8 @@
-
 package com.goldanalyzer
 
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.abs
 
 object SignalFreshness {
@@ -124,7 +124,22 @@ object SignalFreshness {
         )
 
         if (actualDeviation > maximumDeviation) {
-            return "قیمت فعلی از محدوده مجاز ورود فاصله گرفته است؛ سیگنال قبلی منقضی شده و نباید با قیمت ورود قبلی اجرا شود."
+            val deviationPercent =
+                actualDeviation / signal.entryPrice * 100.0
+            val allowedPercent =
+                maximumDeviation / livePrice * 100.0
+
+            return String.format(
+                Locale.US,
+                "سیگنال به‌دلیل فاصله قیمت منقضی شده است. قیمت ورود: %.2f USD؛ قیمت زنده: %.2f USD؛ فاصله: %.2f USD (%.3f%%)؛ حداکثر فاصله مجاز: %.2f USD (%.3f%%)؛ ATR: %.2f USD. انقضا تا تشکیل کندل جدید حفظ می‌شود.",
+                signal.entryPrice,
+                livePrice,
+                actualDeviation,
+                deviationPercent,
+                maximumDeviation,
+                allowedPercent,
+                atr
+            )
         }
 
         return null
