@@ -2687,7 +2687,15 @@ private fun rememberXauSignalInactiveReason(
 
     return savedReason ?: currentReason
 }
-
+private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
+    return when (intervalMinutes) {
+        5 -> 30_000L
+        15, 30 -> 60_000L
+        60 -> 120_000L
+        240 -> 180_000L
+        else -> 300_000L
+    }
+}
 private fun xauCandleInactiveReason(
     candleTime: Long?,
     intervalMinutes: Int?,
@@ -2705,7 +2713,7 @@ private fun xauCandleInactiveReason(
         ?.toLong()
         ?: 1440L
     val intervalMillis = durationMinutes * 60_000L
-    val allowedAgeMillis = intervalMillis + 120_000L
+    val allowedAgeMillis = intervalMillis + xauCandleGraceMillis(durationMinutes.toInt())
     val candleAgeMillis = nowMillis - lastCloseTime
 
     if (candleAgeMillis > allowedAgeMillis) {
@@ -2812,7 +2820,7 @@ private fun xauCandleCheckDelayMillis(
     val candleAgeMillis = nowMillis - lastCloseTime
 
     // بازار بسته یا دریافت داده متوقف شده: بررسی دوره‌ای سبک‌تر.
-    if (candleAgeMillis > durationMillis + 120_000L) {
+    if (candleAgeMillis > durationMillis + xauCandleGraceMillis(intervalMinutes)) {
     return 2 * 60 * 1000L
     }
     // موعد کندل بعدی رسیده اما هنوز در پاسخ منبع دیده نشده است.
