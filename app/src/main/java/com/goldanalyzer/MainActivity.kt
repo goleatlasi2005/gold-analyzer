@@ -2503,7 +2503,6 @@ private fun TradingSignalContent(
                     color = Red,
                     fontSize = 12.sp
                 )
-            }
             } else if (oneWayMarket && signal.type == SignalType.SELL && showRiskLevels) {
                 Text(
                     "این سیگنال برای خروج از واحدهای موجود است؛ حد سود و ضرر معامله فروش استقراضی محاسبه نمی‌شود.",
