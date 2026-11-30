@@ -1978,17 +1978,17 @@ if (selectedMarket != "طلای ۱۸ عیار") {
                 }  
             }  
 }
-                        Text(
-                "هشدار: سیگنال‌ها خروجی محاسبات تکنیکال هستند و احتمال سود یا زیان را تضمین نمی‌کنند. این نسخه هنوز بک‌تست عملکرد ندارد.",
-                color = TextGray,
-                fontSize = 12.sp
-            )
-        }
-            Spacer(Modifier.height(12.dp))
-        }
-    }
+            Text(  
+                "هشدار: سیگنال‌ها خروجی محاسبات تکنیکال هستند و احتمال سود یا زیان را تضمین نمی‌کنند. این نسخه هنوز بک‌تست عملکرد ندارد.",  
+                color = TextGray,  
+                fontSize = 12.sp  
+            )  
+}
+            Spacer(Modifier.height(12.dp))  
+        }   
 }
 }
+
 @Composable
 private fun CombinedPeriodContent(
     period: CombinedPeriodResult?,
@@ -2069,69 +2069,60 @@ private fun CombinedPeriodContent(
                 )
             } else {
                 val timeframeInterval = timeframeIntervalMinutes(timeframe.timeframeLabel)
-                
-val displayState = if (validateCandleFreshness) {
-    rememberXauSignalInactiveReason(
-        signal = timeframeSignal,
-        candleTime = timeframe.lastCandleTime,
-        intervalMinutes = timeframeInterval,
-        lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
-        livePrice = livePrice,
-        quoteObservedAtMillis = quoteObservedAtMillis,
-        quoteFresh = quoteFresh,
-        validateLivePrice = validateLivePrice
-    )
-} else {
-    XauSignalDisplayState(
-        inactiveReason = if (validateLivePrice) {
-            SignalFreshness.inactiveReason(
-                signal = timeframeSignal,
-                livePrice = livePrice,
-                observedAtMillis = quoteObservedAtMillis,
-                quoteFresh = quoteFresh
-            )
-        } else {
-            null
-        }
-    )
-}
+                val inactiveReason = if (validateCandleFreshness) {
+                    rememberXauSignalInactiveReason(
+                        signal = timeframeSignal,
+                        candleTime = timeframe.lastCandleTime,
+                        intervalMinutes = timeframeInterval,
+                        lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
+                        livePrice = livePrice,
+                        quoteObservedAtMillis = quoteObservedAtMillis,
+                        quoteFresh = quoteFresh,
+                        validateLivePrice = validateLivePrice
+                    )
+                } else if (validateLivePrice) {
+                    SignalFreshness.inactiveReason(
+                        signal = timeframeSignal,
+                        livePrice = livePrice,
+                        observedAtMillis = quoteObservedAtMillis,
+                        quoteFresh = quoteFresh
+                    )
+                } else {
+                    null
+                }
 
-if (displayState.inactiveReason != null) {
-    Text(
-        "سیگنال مستقل: غیرفعال / منقضی",
-        color = Red,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold
-    )
+                if (inactiveReason != null) {
+                    Text(
+                        "سیگنال مستقل: غیرفعال / منقضی",
+                        color = Red,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
 
-    Text(
-        displayState.inactiveReason,
-        color = Red,
-        fontSize = 12.sp
-    )
-} else {
-    val direction = when {
-        displayState.waitingForEntry -> "صبر برای ورود مناسب"
-        else -> when (timeframeSignal.type) {
-            SignalType.BUY -> "خرید"
-            SignalType.SELL -> "فروش"
-            SignalType.HOLD -> "صبر"
-        }
-    }
+                    Text(
+                        inactiveReason,
+                        color = Red,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    val direction = when (timeframeSignal.type) {
+                        SignalType.BUY -> "خرید"
+                        SignalType.SELL -> "فروش"
+                        SignalType.HOLD -> "صبر"
+                    }
 
-    Text(
-        "سیگنال مستقل: $direction | امتیاز: ${timeframeSignal.score}",
-        color = when {
-            displayState.waitingForEntry -> DarkGold
-            else -> when (timeframeSignal.type) {
-                SignalType.BUY -> Green
-                SignalType.SELL -> Red
-                SignalType.HOLD -> DarkGold
+                    Text(
+                        "سیگنال مستقل: $direction | امتیاز: ${timeframeSignal.score}",
+                        color = when (timeframeSignal.type) {
+                            SignalType.BUY -> Green
+                            SignalType.SELL -> Red
+                            SignalType.HOLD -> DarkGold
+                        },
+                        fontSize = 13.sp
+                    )
+                }
             }
-        },
-        fontSize = 13.sp
-    )
-}
+        }
 
         HorizontalDivider(color = Color(0xFFEAEAEA))
     }
@@ -2309,62 +2300,53 @@ private fun TradingSignalContent(
         }
     }
 
-    
-val displayState = if (candleFreshnessIntervalMinutes != null) {
-    rememberXauSignalInactiveReason(
-        signal = signal,
-        candleTime = candleTime,
-        intervalMinutes = candleFreshnessIntervalMinutes,
-        lifecycleKey = signalLifecycleKey ?: "xau-signal",
-        livePrice = livePrice,
-        quoteObservedAtMillis = quoteObservedAtMillis,
-        quoteFresh = quoteFresh,
-        validateLivePrice = validateLivePrice
-    )
-} else {
-    XauSignalDisplayState(
-        inactiveReason = if (validateLivePrice) {
-            SignalFreshness.inactiveReason(
-                signal = signal,
-                livePrice = livePrice,
-                observedAtMillis = quoteObservedAtMillis,
-                quoteFresh = quoteFresh
-            )
-        } else {
-            null
-        }
-    )
-}
-
-val inactiveReason = displayState.inactiveReason
-val waitingForEntry = displayState.waitingForEntry
-
-val signalIsInactive = inactiveReason != null
-
-val signalColor = when {
-    signalIsInactive -> Red
-    waitingForEntry -> DarkGold
-    else -> when (signal.type) {
-        SignalType.BUY -> Green
-        SignalType.SELL -> Red
-        SignalType.HOLD -> DarkGold
+    val inactiveReason = if (candleFreshnessIntervalMinutes != null) {
+        rememberXauSignalInactiveReason(
+            signal = signal,
+            candleTime = candleTime,
+            intervalMinutes = candleFreshnessIntervalMinutes,
+            lifecycleKey = signalLifecycleKey ?: "xau-signal",
+            livePrice = livePrice,
+            quoteObservedAtMillis = quoteObservedAtMillis,
+            quoteFresh = quoteFresh,
+            validateLivePrice = validateLivePrice
+        )
+    } else if (validateLivePrice) {
+        SignalFreshness.inactiveReason(
+            signal = signal,
+            livePrice = livePrice,
+            observedAtMillis = quoteObservedAtMillis,
+            quoteFresh = quoteFresh
+        )
+    } else {
+        null
     }
-}
 
-val signalText = when {
-    signalIsInactive -> "غیرفعال / منقضی"
-    waitingForEntry -> "صبر برای ورود مناسب"
-    else -> when (signal.type) {
-        SignalType.BUY -> "خرید"
-        SignalType.SELL -> if (oneWayMarket) {
-            "فروش واحدهای موجود"
-        } else {
-            "فروش"
+    val signalIsInactive = inactiveReason != null
+
+    val signalColor = if (signalIsInactive) {
+        Red
+    } else {
+        when (signal.type) {
+            SignalType.BUY -> Green
+            SignalType.SELL -> Red
+            SignalType.HOLD -> DarkGold
         }
-        SignalType.HOLD -> "صبر"
     }
-}
 
+    val signalText = if (signalIsInactive) {
+        "غیرفعال / منقضی"
+    } else {
+        when (signal.type) {
+            SignalType.BUY -> "خرید"
+            SignalType.SELL -> if (oneWayMarket) {
+                "فروش واحدهای موجود"
+            } else {
+                "فروش"
+            }
+            SignalType.HOLD -> "صبر"
+        }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -2385,21 +2367,13 @@ val signalText = when {
                 fontWeight = FontWeight.Bold
             )
 
-            if (waitingForEntry) {
-    Text(
-        "قیمت فعلی از محدوده ورود مناسب فاصله دارد؛ برای ورود مناسب صبر کنید.",
-        color = DarkGold,
-        fontSize = 12.sp
-    )
-}
-
-inactiveReason?.let {
-    Text(
-        it,
-        color = Red,
-        fontSize = 12.sp
-    )
-}
+            inactiveReason?.let {
+                Text(
+                    it,
+                    color = Red,
+                    fontSize = 12.sp
+                )
+            }
 
             Text(
                 "قدرت امتیاز: ${signal.score} از ۱۰۰",
@@ -2650,12 +2624,6 @@ private fun timeframeIntervalMinutes(label: String): Int? {
  * انقضای ناشی از دورشدن قیمت از محدوده ورود را تا تشکیل کندل بعدی نگه می‌دارد.
  * خطاهای موقت دریافت قیمت یا کهنه‌شدن قیمت را دائمی نمی‌کند.
  */
-
-data class XauSignalDisplayState(
-    val inactiveReason: String? = null,
-    val waitingForEntry: Boolean = false
-)
-
 @Composable
 private fun rememberXauSignalInactiveReason(
     signal: TradingSignal,
@@ -2666,11 +2634,8 @@ private fun rememberXauSignalInactiveReason(
     quoteObservedAtMillis: Long?,
     quoteFresh: Boolean,
     validateLivePrice: Boolean
-): XauSignalDisplayState {
-
-    if (signal.type == SignalType.HOLD) {
-        return XauSignalDisplayState()
-    }
+): String? {
+    if (signal.type == SignalType.HOLD) return null
 
     val context = LocalContext.current.applicationContext
     val usableCandleTime = candleTime?.takeIf { it > 0L }
@@ -2679,11 +2644,13 @@ private fun rememberXauSignalInactiveReason(
         mutableStateOf(
             if (usableCandleTime != null) {
                 XauSignalLifecycleStore.getExpiredReason(
-                    context,
-                    lifecycleKey,
-                    usableCandleTime
+                    context = context,
+                    lifecycleKey = lifecycleKey,
+                    candleTime = usableCandleTime
                 )
-            } else null
+            } else {
+                null
+            }
         )
     }
 
@@ -2691,7 +2658,6 @@ private fun rememberXauSignalInactiveReason(
         candleTime = candleTime,
         intervalMinutes = intervalMinutes
     )
-
     val liveReason = if (validateLivePrice) {
         SignalFreshness.inactiveReason(
             signal = signal,
@@ -2699,63 +2665,28 @@ private fun rememberXauSignalInactiveReason(
             observedAtMillis = quoteObservedAtMillis,
             quoteFresh = quoteFresh
         )
-    } else null
-
+    } else {
+        null
+    }
     val currentReason = candleReason ?: liveReason
 
-    val isEntryDistanceReason =
-        liveReason?.contains("فاصله قیمت منقضی شده است") == true
+    LaunchedEffect(lifecycleKey, usableCandleTime, currentReason) {
+        val hasMovedOutsideEntryRange =
+            currentReason?.contains("محدوده مجاز ورود") == true
 
-    val wasValid = usableCandleTime != null &&
-        XauSignalLifecycleStore.wasSignalValid(
-            context,
-            lifecycleKey,
-            usableCandleTime
-        )
-
-    LaunchedEffect(
-        lifecycleKey,
-        usableCandleTime,
-        currentReason,
-        wasValid
-    ) {
-        if (usableCandleTime != null) {
-            if (currentReason == null) {
-                XauSignalLifecycleStore.markSignalValid(
-                    context,
-                    lifecycleKey,
-                    usableCandleTime
-                )
-            } else if (isEntryDistanceReason && wasValid) {
-                XauSignalLifecycleStore.markExpired(
-                    context,
-                    lifecycleKey,
-                    usableCandleTime,
-                    currentReason
-                )
-                savedReason = currentReason
-            }
+        if (usableCandleTime != null && hasMovedOutsideEntryRange) {
+            XauSignalLifecycleStore.markExpired(
+                context = context,
+                lifecycleKey = lifecycleKey,
+                candleTime = usableCandleTime,
+                reason = currentReason!!
+            )
+            savedReason = currentReason
         }
     }
 
-    if (savedReason != null) {
-        return XauSignalDisplayState(
-            inactiveReason = savedReason
-        )
-    }
-
-    if (isEntryDistanceReason && !wasValid) {
-        return XauSignalDisplayState(
-            waitingForEntry = true
-        )
-    }
-
-    return XauSignalDisplayState(
-        inactiveReason = currentReason
-    )
+    return savedReason ?: currentReason
 }
-
-    
 private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
     return when (intervalMinutes) {
         5 -> 30_000L
@@ -3213,4 +3144,3 @@ val uriHandler = LocalUriHandler.current
     )
     }
 }
-
