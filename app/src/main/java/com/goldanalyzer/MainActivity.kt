@@ -1989,7 +1989,6 @@ if (selectedMarket != "طلای ۱۸ عیار") {
     }
 }
 }
-
 @Composable
 private fun CombinedPeriodContent(
     period: CombinedPeriodResult?,
