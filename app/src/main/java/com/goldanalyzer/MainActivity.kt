@@ -2133,25 +2133,6 @@ if (displayState.inactiveReason != null) {
     )
 }
 
-                    val direction = when (timeframeSignal.type) {
-                        SignalType.BUY -> "خرید"
-                        SignalType.SELL -> "فروش"
-                        SignalType.HOLD -> "صبر"
-                    }
-
-                    Text(
-                        "سیگنال مستقل: $direction | امتیاز: ${timeframeSignal.score}",
-                        color = when (timeframeSignal.type) {
-                            SignalType.BUY -> Green
-                            SignalType.SELL -> Red
-                            SignalType.HOLD -> DarkGold
-                        },
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        }
-
         HorizontalDivider(color = Color(0xFFEAEAEA))
     }
 
