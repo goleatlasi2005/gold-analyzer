@@ -608,7 +608,17 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
                 loadXauChart()
             }
 
-            delay(chartRefreshIntervalMillis(intervalMinutes))
+                        val lastCompletedCandleTime = xauCandles
+                ?.candles
+                ?.lastOrNull { it.closeTime <= System.currentTimeMillis() }
+                ?.closeTime
+
+            delay(
+                xauCandleCheckDelayMillis(
+                    lastCloseTime = lastCompletedCandleTime,
+                    intervalMinutes = intervalMinutes
+                )
+            )
         }
     }
 }
