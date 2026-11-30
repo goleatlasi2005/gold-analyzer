@@ -60,12 +60,13 @@ class XauCandleRepository(
 
             val cached = cache[intervalMinutes]
 
-            if (
-                cached != null &&
-                now - cached.savedAt < minimumRefreshInterval
-            ) {
-                return@withLock CompletableDeferred(cached.series)
-            }
+if (
+    !forceRefresh &&
+    cached != null &&
+    now - cached.savedAt < minimumRefreshInterval
+) {
+    return@withLock CompletableDeferred(cached.series)
+}
 
             val running = inFlight[intervalMinutes]
 
