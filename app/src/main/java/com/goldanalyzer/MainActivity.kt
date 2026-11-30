@@ -2376,13 +2376,21 @@ val signalText = when {
                 fontWeight = FontWeight.Bold
             )
 
-            inactiveReason?.let {
-                Text(
-                    it,
-                    color = Red,
-                    fontSize = 12.sp
-                )
-            }
+            if (waitingForEntry) {
+    Text(
+        "قیمت فعلی از محدوده ورود مناسب فاصله دارد؛ برای ورود مناسب صبر کنید.",
+        color = DarkGold,
+        fontSize = 12.sp
+    )
+}
+
+inactiveReason?.let {
+    Text(
+        it,
+        color = Red,
+        fontSize = 12.sp
+    )
+}
 
             Text(
                 "قدرت امتیاز: ${signal.score} از ۱۰۰",
