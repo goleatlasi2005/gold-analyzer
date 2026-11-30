@@ -2471,12 +2471,39 @@ private fun TradingSignalContent(
                     color = DarkGold,
                     fontWeight = FontWeight.Bold
                 )
+                        } else if (signalIsInactive && showRiskLevels && signal.type != SignalType.HOLD) {
+                Text(
+                    "سطوح مدیریت ریسک سیگنال منقضی‌شده:",
+                    color = DarkGold,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    "حد ضرر (SL): ${formatPrice(signal.stopLoss)}",
+                    color = Red
+                )
+
+                Text(
+                    "حد سود اول (TP1): ${formatPrice(signal.takeProfit1)}",
+                    color = Green
+                )
+
+                Text(
+                    "حد سود دوم (TP2): ${formatPrice(signal.takeProfit2)}",
+                    color = Green
+                )
+
+                Text(
+                    "حد سود سوم (TP3): ${formatPrice(signal.takeProfit3)}",
+                    color = Green
+                )
             } else if (signalIsInactive) {
                 Text(
                     "سطوح حد سود و ضرر این سیگنال نمایش داده نمی‌شوند؛ قیمت ورود قبلی دیگر معتبر نیست.",
                     color = Red,
                     fontSize = 12.sp
                 )
+            }
             } else if (oneWayMarket && signal.type == SignalType.SELL && showRiskLevels) {
                 Text(
                     "این سیگنال برای خروج از واحدهای موجود است؛ حد سود و ضرر معامله فروش استقراضی محاسبه نمی‌شود.",
