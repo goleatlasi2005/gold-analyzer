@@ -1983,7 +1983,7 @@ if (selectedMarket != "طلای ۱۸ عیار") {
                 color = TextGray,
                 fontSize = 12.sp
             )
-
+        }
             Spacer(Modifier.height(12.dp))
         }
     }
