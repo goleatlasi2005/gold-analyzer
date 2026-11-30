@@ -2624,6 +2624,12 @@ private fun timeframeIntervalMinutes(label: String): Int? {
  * انقضای ناشی از دورشدن قیمت از محدوده ورود را تا تشکیل کندل بعدی نگه می‌دارد.
  * خطاهای موقت دریافت قیمت یا کهنه‌شدن قیمت را دائمی نمی‌کند.
  */
+
+data class XauSignalDisplayState(
+    val inactiveReason: String? = null,
+    val waitingForEntry: Boolean = false
+)
+
 @Composable
 private fun rememberXauSignalInactiveReason(
     signal: TradingSignal,
@@ -2634,7 +2640,95 @@ private fun rememberXauSignalInactiveReason(
     quoteObservedAtMillis: Long?,
     quoteFresh: Boolean,
     validateLivePrice: Boolean
-): String? {
+): XauSignalDisplayState {
+
+    if (signal.type == SignalType.HOLD) {
+        return XauSignalDisplayState()
+    }
+
+    val context = LocalContext.current.applicationContext
+    val usableCandleTime = candleTime?.takeIf { it > 0L }
+
+    var savedReason by remember(lifecycleKey, usableCandleTime) {
+        mutableStateOf(
+            if (usableCandleTime != null) {
+                XauSignalLifecycleStore.getExpiredReason(
+                    context,
+                    lifecycleKey,
+                    usableCandleTime
+                )
+            } else null
+        )
+    }
+
+    val candleReason = xauCandleInactiveReason(
+        candleTime = candleTime,
+        intervalMinutes = intervalMinutes
+    )
+
+    val liveReason = if (validateLivePrice) {
+        SignalFreshness.inactiveReason(
+            signal = signal,
+            livePrice = livePrice,
+            observedAtMillis = quoteObservedAtMillis,
+            quoteFresh = quoteFresh
+        )
+    } else null
+
+    val currentReason = candleReason ?: liveReason
+
+    val isEntryDistanceReason =
+        liveReason?.contains("فاصله قیمت منقضی شده است") == true
+
+    val wasValid = usableCandleTime != null &&
+        XauSignalLifecycleStore.wasSignalValid(
+            context,
+            lifecycleKey,
+            usableCandleTime
+        )
+
+    LaunchedEffect(
+        lifecycleKey,
+        usableCandleTime,
+        currentReason,
+        wasValid
+    ) {
+        if (usableCandleTime != null) {
+            if (currentReason == null) {
+                XauSignalLifecycleStore.markSignalValid(
+                    context,
+                    lifecycleKey,
+                    usableCandleTime
+                )
+            } else if (isEntryDistanceReason && wasValid) {
+                XauSignalLifecycleStore.markExpired(
+                    context,
+                    lifecycleKey,
+                    usableCandleTime,
+                    currentReason
+                )
+                savedReason = currentReason
+            }
+        }
+    }
+
+    if (savedReason != null) {
+        return XauSignalDisplayState(
+            inactiveReason = savedReason
+        )
+    }
+
+    if (isEntryDistanceReason && !wasValid) {
+        return XauSignalDisplayState(
+            waitingForEntry = true
+        )
+    }
+
+    return XauSignalDisplayState(
+        inactiveReason = currentReason
+    )
+}
+
     if (signal.type == SignalType.HOLD) return null
 
     val context = LocalContext.current.applicationContext
