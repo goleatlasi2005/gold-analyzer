@@ -2069,42 +2069,70 @@ private fun CombinedPeriodContent(
                 )
             } else {
                 val timeframeInterval = timeframeIntervalMinutes(timeframe.timeframeLabel)
-                val inactiveReason = if (validateCandleFreshness) {
-                    rememberXauSignalInactiveReason(
-                        signal = timeframeSignal,
-                        candleTime = timeframe.lastCandleTime,
-                        intervalMinutes = timeframeInterval,
-                        lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
-                        livePrice = livePrice,
-                        quoteObservedAtMillis = quoteObservedAtMillis,
-                        quoteFresh = quoteFresh,
-                        validateLivePrice = validateLivePrice
-                    )
-                } else if (validateLivePrice) {
-                    SignalFreshness.inactiveReason(
-                        signal = timeframeSignal,
-                        livePrice = livePrice,
-                        observedAtMillis = quoteObservedAtMillis,
-                        quoteFresh = quoteFresh
-                    )
-                } else {
-                    null
-                }
+                
+val displayState = if (validateCandleFreshness) {
+    rememberXauSignalInactiveReason(
+        signal = timeframeSignal,
+        candleTime = timeframe.lastCandleTime,
+        intervalMinutes = timeframeInterval,
+        lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
+        livePrice = livePrice,
+        quoteObservedAtMillis = quoteObservedAtMillis,
+        quoteFresh = quoteFresh,
+        validateLivePrice = validateLivePrice
+    )
+} else {
+    XauSignalDisplayState(
+        inactiveReason = if (validateLivePrice) {
+            SignalFreshness.inactiveReason(
+                signal = timeframeSignal,
+                livePrice = livePrice,
+                observedAtMillis = quoteObservedAtMillis,
+                quoteFresh = quoteFresh
+            )
+        } else {
+            null
+        }
+    )
+}
 
-                if (inactiveReason != null) {
-                    Text(
-                        "سیگنال مستقل: غیرفعال / منقضی",
-                        color = Red,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+if (displayState.inactiveReason != null) {
+    Text(
+        "سیگنال مستقل: غیرفعال / منقضی",
+        color = Red,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold
+    )
 
-                    Text(
-                        inactiveReason,
-                        color = Red,
-                        fontSize = 12.sp
-                    )
-                } else {
+    Text(
+        displayState.inactiveReason,
+        color = Red,
+        fontSize = 12.sp
+    )
+} else {
+    val direction = when {
+        displayState.waitingForEntry -> "صبر برای ورود مناسب"
+        else -> when (timeframeSignal.type) {
+            SignalType.BUY -> "خرید"
+            SignalType.SELL -> "فروش"
+            SignalType.HOLD -> "صبر"
+        }
+    }
+
+    Text(
+        "سیگنال مستقل: $direction | امتیاز: ${timeframeSignal.score}",
+        color = when {
+            displayState.waitingForEntry -> DarkGold
+            else -> when (timeframeSignal.type) {
+                SignalType.BUY -> Green
+                SignalType.SELL -> Red
+                SignalType.HOLD -> DarkGold
+            }
+        },
+        fontSize = 13.sp
+    )
+}
+
                     val direction = when (timeframeSignal.type) {
                         SignalType.BUY -> "خرید"
                         SignalType.SELL -> "فروش"
@@ -2746,58 +2774,7 @@ private fun rememberXauSignalInactiveReason(
     )
 }
 
-    if (signal.type == SignalType.HOLD) return null
-
-    val context = LocalContext.current.applicationContext
-    val usableCandleTime = candleTime?.takeIf { it > 0L }
-
-    var savedReason by remember(lifecycleKey, usableCandleTime) {
-        mutableStateOf(
-            if (usableCandleTime != null) {
-                XauSignalLifecycleStore.getExpiredReason(
-                    context = context,
-                    lifecycleKey = lifecycleKey,
-                    candleTime = usableCandleTime
-                )
-            } else {
-                null
-            }
-        )
-    }
-
-    val candleReason = xauCandleInactiveReason(
-        candleTime = candleTime,
-        intervalMinutes = intervalMinutes
-    )
-    val liveReason = if (validateLivePrice) {
-        SignalFreshness.inactiveReason(
-            signal = signal,
-            livePrice = livePrice,
-            observedAtMillis = quoteObservedAtMillis,
-            quoteFresh = quoteFresh
-        )
-    } else {
-        null
-    }
-    val currentReason = candleReason ?: liveReason
-
-    LaunchedEffect(lifecycleKey, usableCandleTime, currentReason) {
-        val hasMovedOutsideEntryRange =
-            currentReason?.contains("محدوده مجاز ورود") == true
-
-        if (usableCandleTime != null && hasMovedOutsideEntryRange) {
-            XauSignalLifecycleStore.markExpired(
-                context = context,
-                lifecycleKey = lifecycleKey,
-                candleTime = usableCandleTime,
-                reason = currentReason!!
-            )
-            savedReason = currentReason
-        }
-    }
-
-    return savedReason ?: currentReason
-}
+    
 private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
     return when (intervalMinutes) {
         5 -> 30_000L
