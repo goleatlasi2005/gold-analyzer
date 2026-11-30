@@ -2300,53 +2300,62 @@ private fun TradingSignalContent(
         }
     }
 
-    val inactiveReason = if (candleFreshnessIntervalMinutes != null) {
-        rememberXauSignalInactiveReason(
-            signal = signal,
-            candleTime = candleTime,
-            intervalMinutes = candleFreshnessIntervalMinutes,
-            lifecycleKey = signalLifecycleKey ?: "xau-signal",
-            livePrice = livePrice,
-            quoteObservedAtMillis = quoteObservedAtMillis,
-            quoteFresh = quoteFresh,
-            validateLivePrice = validateLivePrice
-        )
-    } else if (validateLivePrice) {
-        SignalFreshness.inactiveReason(
-            signal = signal,
-            livePrice = livePrice,
-            observedAtMillis = quoteObservedAtMillis,
-            quoteFresh = quoteFresh
-        )
-    } else {
-        null
-    }
-
-    val signalIsInactive = inactiveReason != null
-
-    val signalColor = if (signalIsInactive) {
-        Red
-    } else {
-        when (signal.type) {
-            SignalType.BUY -> Green
-            SignalType.SELL -> Red
-            SignalType.HOLD -> DarkGold
+    
+val displayState = if (candleFreshnessIntervalMinutes != null) {
+    rememberXauSignalInactiveReason(
+        signal = signal,
+        candleTime = candleTime,
+        intervalMinutes = candleFreshnessIntervalMinutes,
+        lifecycleKey = signalLifecycleKey ?: "xau-signal",
+        livePrice = livePrice,
+        quoteObservedAtMillis = quoteObservedAtMillis,
+        quoteFresh = quoteFresh,
+        validateLivePrice = validateLivePrice
+    )
+} else {
+    XauSignalDisplayState(
+        inactiveReason = if (validateLivePrice) {
+            SignalFreshness.inactiveReason(
+                signal = signal,
+                livePrice = livePrice,
+                observedAtMillis = quoteObservedAtMillis,
+                quoteFresh = quoteFresh
+            )
+        } else {
+            null
         }
-    }
+    )
+}
 
-    val signalText = if (signalIsInactive) {
-        "غیرفعال / منقضی"
-    } else {
-        when (signal.type) {
-            SignalType.BUY -> "خرید"
-            SignalType.SELL -> if (oneWayMarket) {
-                "فروش واحدهای موجود"
-            } else {
-                "فروش"
-            }
-            SignalType.HOLD -> "صبر"
-        }
+val inactiveReason = displayState.inactiveReason
+val waitingForEntry = displayState.waitingForEntry
+
+val signalIsInactive = inactiveReason != null
+
+val signalColor = when {
+    signalIsInactive -> Red
+    waitingForEntry -> DarkGold
+    else -> when (signal.type) {
+        SignalType.BUY -> Green
+        SignalType.SELL -> Red
+        SignalType.HOLD -> DarkGold
     }
+}
+
+val signalText = when {
+    signalIsInactive -> "غیرفعال / منقضی"
+    waitingForEntry -> "صبر برای ورود مناسب"
+    else -> when (signal.type) {
+        SignalType.BUY -> "خرید"
+        SignalType.SELL -> if (oneWayMarket) {
+            "فروش واحدهای موجود"
+        } else {
+            "فروش"
+        }
+        SignalType.HOLD -> "صبر"
+    }
+}
+
 
     Card(
         modifier = Modifier.fillMaxWidth(),
