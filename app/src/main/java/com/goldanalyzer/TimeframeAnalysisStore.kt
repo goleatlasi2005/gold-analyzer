@@ -1,3 +1,4 @@
+
 package com.goldanalyzer
 
 import kotlinx.coroutines.sync.Mutex
@@ -63,6 +64,59 @@ object TimeframeAnalysisStore {
                     forceRefresh = forceRefresh
                 )
             }
+
+            val config = timeframeConfig(
+                intervalMinutes = intervalMinutes,
+                repository = repository
+            )
+
+            val completedCandles = series.candles
+                .asSequence()
+                .filter { isValidCandle(it) }
+                .filter { it.closeTime <= nowMillis }
+                .distinctBy { it.openTime }
+                .sortedBy { it.openTime }
+                .toList()
+
+            val signal = SignalEngine.analyze(
+                candles = completedCandles,
+                nowMillis = nowMillis,
+                minimumCandles = config.minimumCandles,
+                longEmaPeriod = config.longEmaPeriod
+            )
+
+            val result = TimeframeAnalysis(
+                timeframeLabel = config.label,
+                intervalMinutes = intervalMinutes,
+                weightPercent = config.weightPercent,
+                minimumCandles = config.minimumCandles,
+                longEmaPeriod = config.longEmaPeriod,
+                series = series,
+                completedCandles = completedCandles,
+                signal = signal,
+                loadedAtMillis = nowMillis
+            )
+
+            cache[key] = result
+
+            result
+        }
+    }
+
+    suspend fun analyzeSeries(
+        series: CandleSeries,
+        repository: MarketCandleRepository,
+        intervalMinutes: Int?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): TimeframeAnalysis {
+
+        val timeframeKey = intervalMinutes?.toString() ?: "daily"
+        val sourceKey = repository.javaClass.name
+        val key = "${sourceKey}_$timeframeKey"
+
+        val mutex = locks.getOrPut(key) { Mutex() }
+
+        return mutex.withLock {
 
             val config = timeframeConfig(
                 intervalMinutes = intervalMinutes,
