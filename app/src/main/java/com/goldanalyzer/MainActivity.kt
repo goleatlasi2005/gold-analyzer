@@ -2930,7 +2930,7 @@ private fun xauCandleCheckDelayMillis(
         candleAgeMillis >
         durationMillis + xauCandleGraceMillis(intervalMinutes)
     ) {
-        return 2 * 60 * 1000L
+        return 10_000L
     }
 
     // کندل جدید هنوز منتشر نشده؛ هر ۱۰ ثانیه دوباره بررسی کن.
