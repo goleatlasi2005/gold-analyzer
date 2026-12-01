@@ -885,10 +885,10 @@ val ayiarQuoteFresh =
     ayiarQuote != null && isAyiarMarketOpen()
 
 val xauQuoteObservedAtMillis =
-    spotQuote?.observedAtMillis
+    xauAnalysisQuote?.observedAtMillis
 
 val xauQuoteFresh =
-    spotQuote?.isFresh == true
+    xauAnalysisQuote?.isFresh == true
 MaterialTheme {  
     Surface(  
         modifier = Modifier.fillMaxSize(),  
