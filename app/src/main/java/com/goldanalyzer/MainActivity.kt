@@ -183,7 +183,8 @@ val ayiarMarketRepository = remember {
 val xauCandleRepository = remember { XauCandleRepository() }
 val mesghalRepository = remember { MesghalRepository() }
 val refreshMutex = remember { Mutex() }  
-val combinedRefreshMutex = remember { Mutex() }  
+val combinedRefreshMutex = remember { Mutex() } 
+val xauSnapshotMutex = remember { Mutex() }
 val scope = rememberCoroutineScope()  
 
 val markets = listOf(  
