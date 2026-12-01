@@ -506,10 +506,10 @@ suspend fun refreshSelectedMarket() {
                                 ?: e.message
                                 ?: "خطا در دریافت قیمت انس"
                     }
-                } finally {
+                                } finally {
                     priceLoading = false
                 }
-            }
+
                 try {
                     xauAnalysisQuote = goldRepository.getXauUsdSpot()
                 } catch (e: CancellationException) {
@@ -517,6 +517,7 @@ suspend fun refreshSelectedMarket() {
                 } catch (_: Exception) {
                     // اعتبار قیمت قبلی با زمان ثبت آن کنترل می‌شود.
                 }
+            }
             "صندوق طلای عیار" -> {
                 priceLoading = true
                 try {
