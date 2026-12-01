@@ -280,7 +280,7 @@ suspend fun loadXauChart() {
 
             val newCompletedCandles = newCandles.candles
                 .filter {
-                    isValidCandle(it) && it.closeTime <= now
+                    TimeframeAnalysisStore.isValidCandle(it) && it.closeTime <= now
                 }
                 .distinctBy { it.openTime }
                 .sortedBy { it.openTime }
