@@ -726,7 +726,7 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
             delay(nextDelay)
         }
     }
-
+}
 // تحلیل اختصاصی تایم‌فریم انتخاب‌شده
 LaunchedEffect(selectedMarket, selectedTimeframe) {
     if (selectedMarket == "صندوق طلای عیار") {
@@ -780,6 +780,7 @@ LaunchedEffect(selectedMarket) {
             )  
         }  
     }  
+}
 
 val ayiarPercent = ayiarQuote?.let {  
     calculatePercentChange(it.currentPrice, it.previousClose)  
