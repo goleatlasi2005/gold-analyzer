@@ -3335,11 +3335,13 @@ private fun XauAnalysisPriceDrawer(
                     )
 
                     Text("منبع داده: ${q.source}", color = TextGray)
-                } ?: if (!loading) {
+                                } ?: if (!loading) {
                     Text(
                         "قیمت XAU S دریافت نشده است؛ اعتبارسنجی سیگنال فعال نیست.",
                         color = Red
                     )
+                } else {
+                    Unit
                 }
 
                 Text(
