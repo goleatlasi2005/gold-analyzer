@@ -4,17 +4,17 @@ package com.goldanalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.CoroutineStart
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -23,12 +23,13 @@ import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-.connectTimeout(8, TimeUnit.SECONDS)
-.readTimeout(12, TimeUnit.SECONDS)
-.writeTimeout(8, TimeUnit.SECONDS)
-.callTimeout(18, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .build()
 ) : MarketCandleRepository {
+
     private data class CacheEntry(
         val series: CandleSeries,
         val savedAt: Long
@@ -51,6 +52,7 @@ class XauCandleRepository(
         }
 
         val now = System.currentTimeMillis()
+
         val minimumRefreshInterval =
             if (intervalMinutes == 0) 5 * 60_000L else 15_000L
 
@@ -60,13 +62,13 @@ class XauCandleRepository(
 
             val cached = cache[intervalMinutes]
 
-if (
-    !forceRefresh &&
-    cached != null &&
-    now - cached.savedAt < minimumRefreshInterval
-) {
-    return@withLock CompletableDeferred(cached.series)
-}
+            if (
+                !forceRefresh &&
+                cached != null &&
+                now - cached.savedAt < minimumRefreshInterval
+            ) {
+                return@withLock CompletableDeferred(cached.series)
+            }
 
             val running = inFlight[intervalMinutes]
 
@@ -91,8 +93,11 @@ if (
 
                 } finally {
                     cacheMutex.withLock {
-                        if (inFlight[intervalMinutes] ===
-                            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                        if (
+                            inFlight[intervalMinutes] ===
+                            kotlinx.coroutines.currentCoroutineContext()[
+                                kotlinx.coroutines.Job
+                            ]
                         ) {
                             inFlight.remove(intervalMinutes)
                         }
@@ -111,8 +116,10 @@ if (
 
         try {
             task.await()
+
         } catch (e: CancellationException) {
             throw e
+
         } catch (e: Exception) {
 
             val previous = cacheMutex.withLock {
@@ -271,6 +278,15 @@ if (
                 continue
             }
 
+            // زمان شروع کندل باید روی مرز زمانی تایم‌فریم باشد.
+            // نقاط لحظه‌ای با زمان نامنظم وارد تحلیل نمی‌شوند.
+            if (
+                intervalMinutes != 0 &&
+                openTime % durationMillis != 0L
+            ) {
+                continue
+            }
+
             val candle = Candle(
                 openTime = openTime,
                 open = open,
@@ -349,7 +365,7 @@ if (
             error("کندل کامل برای تایم‌فریم انتخاب‌شده دریافت نشد")
         }
 
-                return CandleSeries(
+        return CandleSeries(
             symbol = "XAUUSD",
             interval = if (intervalMinutes == 0) {
                 "1d"
