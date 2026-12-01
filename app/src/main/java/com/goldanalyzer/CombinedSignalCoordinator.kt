@@ -1,4 +1,3 @@
-
 package com.goldanalyzer
 
 import kotlinx.coroutines.async
@@ -25,7 +24,166 @@ data class CombinedSignalSnapshot(
     val updatedAt: Long
 )
 
+// مجموعه هماهنگ داده‌ها و تحلیل‌های انس
+data class XauAnalysisSnapshot(
+    val selectedSeries: CandleSeries,
+    val selectedAnalysis: TimeframeAnalysis,
+    val shortTerm: CombinedPeriodResult,
+    val mediumTerm: CombinedPeriodResult,
+    val updatedAt: Long
+)
+
 object CombinedSignalCoordinator {
+
+    /**
+     * دریافت یک‌باره داده تمام تایم‌فریم‌های انس و ساخت
+     * تحلیل اختصاصی و سیگنال‌های ترکیبی از همان داده‌ها.
+     */
+    suspend fun loadXauSnapshot(
+        repository: MarketCandleRepository,
+        selectedIntervalMinutes: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+        forceRefresh: Boolean = true
+    ): XauAnalysisSnapshot = coroutineScope {
+
+        require(
+            selectedIntervalMinutes in listOf(5, 15, 30, 60, 240, 0)
+        ) {
+            "تایم‌فریم انتخاب‌شده انس معتبر نیست."
+        }
+
+        val intervals = listOf(5, 15, 30, 60, 240, 0)
+
+        // دریافت هر تایم‌فریم فقط یک‌بار
+        val seriesByInterval: Map<Int, CandleSeries> =
+            intervals
+                .map { interval ->
+                    async {
+                        interval to repository.getCandles(
+                            intervalMinutes = interval,
+                            forceRefresh = forceRefresh
+                        )
+                    }
+                }
+                .map { it.await() }
+                .toMap()
+
+        // تحلیل تمام تایم‌فریم‌ها با همان داده‌های دریافت‌شده
+        val analysesByInterval: Map<Int, TimeframeAnalysis> =
+            intervals
+                .map { interval ->
+                    async {
+                        interval to TimeframeAnalysisStore.analyzeSeries(
+                            series = seriesByInterval.getValue(interval),
+                            repository = repository,
+                            intervalMinutes = interval.takeIf { it > 0 },
+                            nowMillis = nowMillis
+                        )
+                    }
+                }
+                .map { it.await() }
+                .toMap()
+
+        val fiveMinute = toCombinedTimeframeResult(
+            analysesByInterval.getValue(5),
+            "۵ دقیقه",
+            15
+        )
+
+        val fifteenMinute = toCombinedTimeframeResult(
+            analysesByInterval.getValue(15),
+            "۱۵ دقیقه",
+            30
+        )
+
+        val thirtyMinute = toCombinedTimeframeResult(
+            analysesByInterval.getValue(30),
+            "۳۰ دقیقه",
+            55
+        )
+
+        val oneHour = toCombinedTimeframeResult(
+            analysesByInterval.getValue(60),
+            "۱ ساعت",
+            15
+        )
+
+        val fourHour = toCombinedTimeframeResult(
+            analysesByInterval.getValue(240),
+            "۴ ساعت",
+            30
+        )
+
+        val daily = toCombinedTimeframeResult(
+            analysesByInterval.getValue(0),
+            "روزانه",
+            55
+        )
+
+        val shortResults = listOf(
+            fiveMinute,
+            fifteenMinute,
+            thirtyMinute
+        )
+
+        val shortTerm = CombinedPeriodResult(
+            title = "کوتاه‌مدت",
+            timeframes = shortResults,
+            combinedSignal = combinePeriod(
+                results = shortResults,
+                primaryTimeframeLabel = "۳۰ دقیقه"
+            )
+        )
+
+        val mediumResults = listOf(
+            oneHour,
+            fourHour,
+            daily
+        )
+
+        val mediumTerm = CombinedPeriodResult(
+            title = "میان‌مدت",
+            timeframes = mediumResults,
+            combinedSignal = combinePeriod(
+                results = mediumResults,
+                primaryTimeframeLabel = "روزانه"
+            )
+        )
+
+        XauAnalysisSnapshot(
+            selectedSeries = seriesByInterval.getValue(
+                selectedIntervalMinutes
+            ),
+            selectedAnalysis = analysesByInterval.getValue(
+                selectedIntervalMinutes
+            ),
+            shortTerm = shortTerm,
+            mediumTerm = mediumTerm,
+            updatedAt = nowMillis
+        )
+    }
+
+    private fun toCombinedTimeframeResult(
+        analysis: TimeframeAnalysis,
+        label: String,
+        weightPercent: Int
+    ): CombinedTimeframeResult {
+
+        return CombinedTimeframeResult(
+            timeframeLabel = label,
+            weightPercent = weightPercent,
+            candleCount = analysis.completedCandles.size,
+            lastCandleTime = analysis.completedCandles
+                .lastOrNull()
+                ?.closeTime,
+            signal = analysis.signal,
+            errorMessage = if (analysis.signal == null) {
+                "داده کامل برای محاسبه سیگنال کافی نیست."
+            } else {
+                null
+            }
+        )
+    }
 
     suspend fun load(
         repository: MarketCandleRepository,
@@ -187,8 +345,10 @@ object CombinedSignalCoordinator {
                     null
                 }
             )
+
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+
         } catch (e: Exception) {
             CombinedTimeframeResult(
                 timeframeLabel = label,
@@ -228,3 +388,4 @@ object CombinedSignalCoordinator {
         )
     }
 }
+
