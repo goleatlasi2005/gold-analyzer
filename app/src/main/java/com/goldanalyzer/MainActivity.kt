@@ -2796,16 +2796,6 @@ private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
     }
 }
 
-private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
-    return when (intervalMinutes) {
-        5 -> 30_000L
-        15, 30 -> 60_000L
-        60 -> 120_000L
-        240 -> 180_000L
-        else -> 300_000L
-    }
-}
-
 private fun xauCandleInactiveReason(
     candleTime: Long?,
     intervalMinutes: Int?,
