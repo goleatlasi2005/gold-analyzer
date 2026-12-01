@@ -254,6 +254,7 @@ suspend fun loadAyiarChart() {
         chartLoading = false  
     }  
 }  
+
 suspend fun loadXauChart() {
     if (xauCandles?.candles.isNullOrEmpty()) {
         chartLoading = true
@@ -271,6 +272,52 @@ suspend fun loadXauChart() {
             chartError = "کندلی برای نمایش انس دریافت نشد."
         } else {
             xauCandles = newCandles
+
+            val analysisInterval =
+                intervalMinutes.takeIf { it > 0 }
+
+            val now = System.currentTimeMillis()
+
+            val newCompletedCandles = newCandles.candles
+                .filter {
+                    isValidCandle(it) && it.closeTime <= now
+                }
+                .distinctBy { it.openTime }
+                .sortedBy { it.openTime }
+
+            val previousAnalysis = xauTimeframeAnalysis
+
+            val analysisDataChanged =
+                previousAnalysis == null ||
+                previousAnalysis.intervalMinutes != analysisInterval ||
+                previousAnalysis.completedCandles != newCompletedCandles
+
+            if (analysisDataChanged) {
+                xauAnalysisLoading = true
+                xauAnalysisError = null
+
+                try {
+                    TimeframeAnalysisStore.invalidate(
+                        analysisInterval ?: 0
+                    )
+
+                    xauTimeframeAnalysis =
+                        TimeframeAnalysisStore.getAnalysis(
+                            repository = xauCandleRepository,
+                            intervalMinutes = analysisInterval,
+                            forceRefresh = false
+                        )
+
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    xauAnalysisError =
+                        e.message ?: "خطا در تحلیل تایم‌فریم انس"
+                    xauTimeframeAnalysis = null
+                } finally {
+                    xauAnalysisLoading = false
+                }
+            }
         }
     } catch (e: CancellationException) {
         throw e
@@ -280,6 +327,7 @@ suspend fun loadXauChart() {
         chartLoading = false
     }
 }
+
 suspend fun refreshShortTermCombined() {  
     combinedRefreshMutex.withLock {  
         shortTermCombinedLoading = true  
