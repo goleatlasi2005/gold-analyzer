@@ -66,7 +66,11 @@ var selectedTimeframe by remember {
 
 var spotQuote by remember {  
     mutableStateOf<GoldSpotQuote?>(null)  
-}  
+} 
+
+var xauAnalysisQuote by remember {
+    mutableStateOf<GoldSpotQuote?>(null)
+}
 
 var ayiarQuote by remember {  
     mutableStateOf<AyiarQuote?>(null)  
