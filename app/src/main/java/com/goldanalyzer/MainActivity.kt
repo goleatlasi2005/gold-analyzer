@@ -510,7 +510,13 @@ suspend fun refreshSelectedMarket() {
                     priceLoading = false
                 }
             }
-
+                try {
+                    xauAnalysisQuote = goldRepository.getXauUsdSpot()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // اعتبار قیمت قبلی با زمان ثبت آن کنترل می‌شود.
+                }
             "صندوق طلای عیار" -> {
                 priceLoading = true
                 try {
