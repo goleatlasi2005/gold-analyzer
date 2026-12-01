@@ -255,6 +255,7 @@ suspend fun loadAyiarChart() {
     }  
 }  
 
+
 suspend fun loadXauChart() {
     if (xauCandles?.candles.isNullOrEmpty()) {
         chartLoading = true
@@ -280,7 +281,8 @@ suspend fun loadXauChart() {
 
             val newCompletedCandles = newCandles.candles
                 .filter {
-                    TimeframeAnalysisStore.isValidCandle(it) && it.closeTime <= now
+                    TimeframeAnalysisStore.isValidCandle(it) &&
+                        it.closeTime <= now
                 }
                 .distinctBy { it.openTime }
                 .sortedBy { it.openTime }
@@ -297,15 +299,12 @@ suspend fun loadXauChart() {
                 xauAnalysisError = null
 
                 try {
-                    TimeframeAnalysisStore.invalidate(
-                        analysisInterval ?: 0
-                    )
-
                     xauTimeframeAnalysis =
-                        TimeframeAnalysisStore.getAnalysis(
+                        TimeframeAnalysisStore.analyzeSeries(
+                            series = newCandles,
                             repository = xauCandleRepository,
                             intervalMinutes = analysisInterval,
-                            forceRefresh = false
+                            nowMillis = now
                         )
 
                 } catch (e: CancellationException) {
