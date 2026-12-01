@@ -621,7 +621,14 @@ changePercent = talasanj.ounceChangePercent
                     }
                     finally {
                         priceLoading = false  
-                    }  
+                    } 
+                                        try {
+                        xauAnalysisQuote = goldRepository.getXauUsdSpot()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // اعتبار قیمت قبلی با زمان ثبت آن کنترل می‌شود.
+                                        }
                 }  
                 delay(60_000L)  
             }  
