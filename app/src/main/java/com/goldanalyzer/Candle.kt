@@ -1,3 +1,4 @@
+
 package com.goldanalyzer
 
 data class Candle(
@@ -13,6 +14,6 @@ data class Candle(
 data class CandleSeries(
     val symbol: String,
     val interval: String,
-    val candles: List<Candle>
+    val candles: List<Candle>,
+    val sourceAsOfMillis: Long? = null
 )
-
