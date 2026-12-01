@@ -705,37 +705,10 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
                 }
             )
         }
+    
     } else if (selectedMarket == "انس جهانی طلا") {
-        while (true) {
-            xauAnalysisLoading = true
-            xauAnalysisError = null
-
-            try {
-                xauTimeframeAnalysis =
-                    TimeframeAnalysisStore.getAnalysis(
-                        repository = xauCandleRepository,
-intervalMinutes = intervalMinutes.takeIf { it > 0 },
-forceRefresh = true
-                    )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                xauAnalysisError =
-                    e.message ?: "خطا در تحلیل تایم‌فریم انس"
-                xauTimeframeAnalysis = null
-            } finally {
-                xauAnalysisLoading = false
-            }
-
-            // تحلیل بعدی دقیقاً پس از بسته‌شدن کندل بعدی انجام می‌شود؛
-            // نه به فاصله کامل تایم‌فریم از زمان پایان درخواست قبلی.
-            delay(
-    xauNextAnalysisDelayMillis(
-        analysis = xauTimeframeAnalysis,
-        intervalMinutes = intervalMinutes
-    )
-)
-        }
+        // تحلیل انس پس از دریافت کندل در loadXauChart اجرا می‌شود.
+        // برای جلوگیری از درخواست و تحلیل تکراری، حلقه مستقلی نداریم.
     }
 }
 
