@@ -703,27 +703,29 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
                 delay(60_000L)
             }
         }
+    
     } else if (selectedMarket == "انس جهانی طلا") {
         while (true) {
-            refreshMutex.withLock {
-                loadXauChart()
-            }
+            refreshXauSnapshot()
 
-                        val lastCompletedCandleTime = xauCandles
-                ?.candles
-                ?.lastOrNull { it.closeTime <= System.currentTimeMillis() }
-                ?.closeTime
-
-            delay(
-                xauCandleCheckDelayMillis(
-                    lastCloseTime = lastCompletedCandleTime,
-                    intervalMinutes = intervalMinutes
+            // همه بخش‌های انس از یک snapshot مشترک به‌روز می‌شوند.
+            // زمان بررسی بعدی بر اساس نزدیک‌ترین موعد در شش تایم‌فریم است.
+            val nextDelay = minOf(
+                xauNextAnalysisDelayMillis(
+                    xauTimeframeAnalysis,
+                    intervalMinutes
+                ),
+                xauCombinedNextAnalysisDelayMillis(
+                    xauShortTermCombined
+                ),
+                xauMediumTermCombinedNextAnalysisDelayMillis(
+                    xauMediumTermCombined
                 )
             )
+
+            delay(nextDelay)
         }
     }
-}
-
 
 // تحلیل اختصاصی تایم‌فریم انتخاب‌شده
 LaunchedEffect(selectedMarket, selectedTimeframe) {
@@ -778,26 +780,6 @@ LaunchedEffect(selectedMarket) {
             )  
         }  
     }  
-    else if (selectedMarket == "انس جهانی طلا") {
-        while (true) {
-            refreshXauShortTermCombined()
-            // زمان‌بندی بر اساس زمان آخرین کندل واقعاً تحلیل‌شده است؛
-            // اگر کندل بعدی هنگام دریافت داده بسته شده باشد، سریع دوباره بررسی می‌کنیم.
-            delay(xauCombinedNextAnalysisDelayMillis(xauShortTermCombined))
-        }
-    }
-}
-
-// به‌روزرسانی خودکار سیگنال ترکیبی میان‌مدت انس
-LaunchedEffect(selectedMarket) {
-    if (selectedMarket == "انس جهانی طلا") {
-        while (true) {
-            refreshXauMediumTermCombined()
-            // زمان‌بندی بر اساس کندل‌های واقعی ۱ ساعته، ۴ ساعته و روزانه است.
-            delay(xauMediumTermCombinedNextAnalysisDelayMillis(xauMediumTermCombined))
-        }
-    }
-}
 
 val ayiarPercent = ayiarQuote?.let {  
     calculatePercentChange(it.currentPrice, it.previousClose)  
