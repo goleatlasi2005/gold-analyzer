@@ -1,3 +1,4 @@
+
 package com.goldanalyzer
 
 import kotlinx.coroutines.async
@@ -9,7 +10,8 @@ data class CombinedTimeframeResult(
     val candleCount: Int,
     val lastCandleTime: Long?,
     val signal: TradingSignal?,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val sourceAsOfMillis: Long? = null
 )
 
 data class CombinedPeriodResult(
@@ -181,7 +183,8 @@ object CombinedSignalCoordinator {
                 "داده کامل برای محاسبه سیگنال کافی نیست."
             } else {
                 null
-            }
+            },
+            sourceAsOfMillis = analysis.series.sourceAsOfMillis
         )
     }
 
@@ -343,7 +346,8 @@ object CombinedSignalCoordinator {
                     "داده کامل برای محاسبه سیگنال کافی نیست."
                 } else {
                     null
-                }
+                },
+                sourceAsOfMillis = analysis.series.sourceAsOfMillis
             )
 
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -388,4 +392,3 @@ object CombinedSignalCoordinator {
         )
     }
 }
-
