@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
@@ -216,6 +217,16 @@ class XauCandleRepository(
 
         val root = JSONObject(body)
 
+        val sourceAsOfMillis = runCatching {
+            val asOf = root
+                .optJSONObject("data_state")
+                ?.optString("as_of")
+                ?.takeIf { it.isNotBlank() }
+                ?: return@runCatching null
+
+            Instant.parse(asOf).toEpochMilli()
+        }.getOrNull()
+
         val points = root.optJSONArray("points")
             ?: error("اطلاعات کندل انس در پاسخ وجود ندارد")
 
@@ -372,7 +383,8 @@ class XauCandleRepository(
             } else {
                 "${intervalMinutes}m"
             },
-            candles = result
+            candles = result,
+            sourceAsOfMillis = sourceAsOfMillis
         )
     }
 
