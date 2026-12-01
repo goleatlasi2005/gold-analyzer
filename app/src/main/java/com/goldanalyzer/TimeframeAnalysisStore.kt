@@ -102,7 +102,7 @@ object TimeframeAnalysisStore {
         }
     }
 
-    private fun isValidCandle(candle: Candle): Boolean {
+    fun isValidCandle(candle: Candle): Boolean {
 
         val open = candle.open
         val high = candle.high
