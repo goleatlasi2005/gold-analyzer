@@ -1593,6 +1593,7 @@ entryPriceNote = ayiarSignalPricing?.sourceNote
                                     signal = xauTradingSignal,
                                     candleCount = activeXauTimeframeAnalysis.completedCandles.size,
                                     candleTime = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.closeTime,
+                                    sourceAsOfMillis = activeXauTimeframeAnalysis.series.sourceAsOfMillis,
 priceInUsd = true,
 livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
 quoteObservedAtMillis = xauQuoteObservedAtMillis,
@@ -2161,6 +2162,7 @@ private fun CombinedPeriodContent(
                     rememberXauSignalInactiveReason(
                         signal = timeframeSignal,
                         candleTime = timeframe.lastCandleTime,
+                        sourceAsOfMillis = timeframe.sourceAsOfMillis,
                         intervalMinutes = timeframeInterval,
                         lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
                         livePrice = livePrice,
@@ -2254,6 +2256,7 @@ private fun CombinedPeriodContent(
             signal = ayiarCombinedPricing?.signal ?: period.combinedSignal,
             candleCount = primary?.candleCount ?: 0,
             candleTime = primary?.lastCandleTime,
+            sourceAsOfMillis = primary?.sourceAsOfMillis,
             oneWayMarket = oneWayMarket,
             priceInUsd = priceInUsd,
             showRiskLevels = false,
@@ -2377,6 +2380,7 @@ private fun TradingSignalContent(
     quoteFresh: Boolean = false,
     validateLivePrice: Boolean = true,
     candleFreshnessIntervalMinutes: Int? = null,
+    sourceAsOfMillis: Long? = null,
     entryPriceNote: String? = null,
     signalLifecycleKey: String? = null
 ) {
@@ -2393,6 +2397,7 @@ private fun TradingSignalContent(
             signal = signal,
             candleTime = candleTime,
             intervalMinutes = candleFreshnessIntervalMinutes,
+            sourceAsOfMillis = sourceAsOfMillis,
             lifecycleKey = signalLifecycleKey ?: "xau-signal",
             livePrice = livePrice,
             quoteObservedAtMillis = quoteObservedAtMillis,
@@ -2712,11 +2717,13 @@ private fun timeframeIntervalMinutes(label: String): Int? {
  * انقضای ناشی از دورشدن قیمت از محدوده ورود را تا تشکیل کندل بعدی نگه می‌دارد.
  * خطاهای موقت دریافت قیمت یا کهنه‌شدن قیمت را دائمی نمی‌کند.
  */
+
 @Composable
 private fun rememberXauSignalInactiveReason(
     signal: TradingSignal,
     candleTime: Long?,
     intervalMinutes: Int?,
+    sourceAsOfMillis: Long?,
     lifecycleKey: String,
     livePrice: Double?,
     quoteObservedAtMillis: Long?,
@@ -2744,8 +2751,10 @@ private fun rememberXauSignalInactiveReason(
 
     val candleReason = xauCandleInactiveReason(
         candleTime = candleTime,
-        intervalMinutes = intervalMinutes
+        intervalMinutes = intervalMinutes,
+        sourceAsOfMillis = sourceAsOfMillis
     )
+
     val liveReason = if (validateLivePrice) {
         SignalFreshness.inactiveReason(
             signal = signal,
@@ -2756,6 +2765,7 @@ private fun rememberXauSignalInactiveReason(
     } else {
         null
     }
+
     val currentReason = candleReason ?: liveReason
 
     LaunchedEffect(lifecycleKey, usableCandleTime, currentReason) {
@@ -2775,6 +2785,7 @@ private fun rememberXauSignalInactiveReason(
 
     return savedReason ?: currentReason
 }
+
 private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
     return when (intervalMinutes) {
         5 -> 30_000L
@@ -2784,11 +2795,37 @@ private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
         else -> 300_000L
     }
 }
+
+private fun xauCandleGraceMillis(intervalMinutes: Int): Long {
+    return when (intervalMinutes) {
+        5 -> 30_000L
+        15, 30 -> 60_000L
+        60 -> 120_000L
+        240 -> 180_000L
+        else -> 300_000L
+    }
+}
+
 private fun xauCandleInactiveReason(
     candleTime: Long?,
     intervalMinutes: Int?,
+    sourceAsOfMillis: Long?,
     nowMillis: Long = System.currentTimeMillis()
 ): String? {
+
+    val sourceTime = sourceAsOfMillis
+        ?: return "زمان به‌روزرسانی منبع XAU S دریافت نشده است؛ سیگنال تا دریافت زمان معتبر غیرفعال است."
+
+    if (sourceTime <= 0L || sourceTime > nowMillis) {
+        return "زمان پاسخ منبع XAU S معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
+    }
+
+    val sourceAgeMillis = nowMillis - sourceTime
+
+    if (sourceAgeMillis > 120_000L) {
+        return "داده منبع XAU S بیش از دو دقیقه از ساعت گوشی عقب است؛ سیگنال تا دریافت داده تازه غیرفعال است."
+    }
+
     val lastCloseTime = candleTime
         ?: return "زمان آخرین کندل مشخص نیست؛ سیگنال تا دریافت داده معتبر غیرفعال است."
 
@@ -2800,8 +2837,11 @@ private fun xauCandleInactiveReason(
         ?.takeIf { it > 0 }
         ?.toLong()
         ?: 1440L
+
     val intervalMillis = durationMinutes * 60_000L
-    val allowedAgeMillis = intervalMillis + xauCandleGraceMillis(durationMinutes.toInt())
+    val allowedAgeMillis =
+        intervalMillis + xauCandleGraceMillis(durationMinutes.toInt())
+
     val candleAgeMillis = nowMillis - lastCloseTime
 
     if (candleAgeMillis > allowedAgeMillis) {
