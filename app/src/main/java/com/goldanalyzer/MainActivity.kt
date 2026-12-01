@@ -410,6 +410,57 @@ suspend fun refreshXauMediumTermCombined() {
         }
     }
 }
+
+suspend fun refreshXauSnapshot() {
+    xauSnapshotMutex.withLock {
+
+        chartLoading = xauCandles == null
+        xauAnalysisLoading = true
+        xauShortTermCombinedLoading = true
+        xauMediumTermCombinedLoading = true
+
+        chartError = null
+        xauAnalysisError = null
+        xauShortTermCombinedError = null
+        xauMediumTermCombinedError = null
+
+        try {
+            val snapshot = CombinedSignalCoordinator.loadXauSnapshot(
+                repository = xauCandleRepository,
+                selectedIntervalMinutes = intervalMinutes,
+                nowMillis = System.currentTimeMillis(),
+                forceRefresh = true
+            )
+
+            // نمودار و تحلیل اختصاصی
+            xauCandles = snapshot.selectedSeries
+            xauTimeframeAnalysis = snapshot.selectedAnalysis
+
+            // سیگنال‌های ترکیبی از همان داده‌های دریافت‌شده
+            xauShortTermCombined = snapshot.shortTerm
+            xauMediumTermCombined = snapshot.mediumTerm
+
+        } catch (e: CancellationException) {
+            throw e
+
+        } catch (e: Exception) {
+            val message =
+                e.message ?: "خطا در دریافت و تحلیل داده‌های انس"
+
+            chartError = message
+            xauAnalysisError = message
+            xauShortTermCombinedError = message
+            xauMediumTermCombinedError = message
+
+        } finally {
+            chartLoading = false
+            xauAnalysisLoading = false
+            xauShortTermCombinedLoading = false
+            xauMediumTermCombinedLoading = false
+        }
+    }
+}
+
 suspend fun refreshSelectedMarket() {
     refreshMutex.withLock {
         priceError = null
