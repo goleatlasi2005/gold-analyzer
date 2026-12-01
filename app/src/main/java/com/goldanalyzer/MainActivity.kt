@@ -2813,12 +2813,30 @@ private fun xauNextAnalysisDelayMillis(
  * اگر زمان بسته‌شدن کندل بعدی گذشته باشد، به‌جای صبر تا مرز بعدی،
  * پس از ۱۵ ثانیه دوباره منبع را بررسی می‌کند تا کندل ازدست‌رفته سریع دریافت شود.
  */
+
+private fun xauCandlePublishDelayMillis(
+    intervalMinutes: Int
+): Long {
+    return when (intervalMinutes) {
+        5 -> 5_000L
+        15 -> 10_000L
+        30 -> 15_000L
+        60 -> 20_000L
+        240 -> 30_000L
+        else -> 60_000L
+    }
+}
+
 private fun xauCandleCheckDelayMillis(
     lastCloseTime: Long?,
     intervalMinutes: Int,
     nowMillis: Long = System.currentTimeMillis()
 ): Long {
-    if (lastCloseTime == null || lastCloseTime <= 0L || lastCloseTime > nowMillis) {
+    if (
+        lastCloseTime == null ||
+        lastCloseTime <= 0L ||
+        lastCloseTime > nowMillis
+    ) {
         return 2 * 60 * 1000L
     }
 
@@ -2829,17 +2847,22 @@ private fun xauCandleCheckDelayMillis(
 
     val candleAgeMillis = nowMillis - lastCloseTime
 
-    // بازار بسته یا دریافت داده متوقف شده: بررسی دوره‌ای سبک‌تر.
-    if (candleAgeMillis > durationMillis + xauCandleGraceMillis(intervalMinutes)) {
-    return 2 * 60 * 1000L
-    }
-    // موعد کندل بعدی رسیده اما هنوز در پاسخ منبع دیده نشده است.
-    if (candleAgeMillis >= durationMillis) {
-        return 15_000L
+    // داده بیش از مهلت معمول قدیمی است.
+    if (
+        candleAgeMillis >
+        durationMillis + xauCandleGraceMillis(intervalMinutes)
+    ) {
+        return 2 * 60 * 1000L
     }
 
-    // تا زمان مورد انتظار بسته‌شدن کندل بعدی، با ۵ ثانیه مهلت انتشار.
-    return (durationMillis - candleAgeMillis) + 5_000L
+    // کندل جدید هنوز منتشر نشده؛ هر ۱۰ ثانیه دوباره بررسی کن.
+    if (candleAgeMillis >= durationMillis) {
+        return 10_000L
+    }
+
+    // اولین بررسی بعد از بسته‌شدن کندل، با مهلت مخصوص تایم‌فریم.
+    return (durationMillis - candleAgeMillis) +
+        xauCandlePublishDelayMillis(intervalMinutes)
 }
 
 private fun calculatePercentChange(
