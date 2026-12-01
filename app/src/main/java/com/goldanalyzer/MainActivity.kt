@@ -1086,12 +1086,15 @@ if (selectedMarket != "طلای ۱۸ عیار") {
                     HorizontalDivider(color = Color(0xFFEAEAEA))  
 
                     when (selectedMarket) {  
-                        "انس جهانی طلا" -> {  
-                            SpotPriceSourceDrawer(
-    quote = spotQuote,
-    loading = priceLoading
-)
-Mt5SourceDrawer()
+                        "انس جهانی طلا" -> {                              SpotPriceSourceDrawer(
+                                quote = spotQuote,
+                                loading = priceLoading
+                            )
+                            XauAnalysisPriceDrawer(
+                                quote = xauAnalysisQuote,
+                                loading = priceLoading
+                            )
+                            Mt5SourceDrawer()
                         }  
 
                         "صندوق طلای عیار" -> {  
@@ -3250,5 +3253,103 @@ val uriHandler = LocalUriHandler.current
             uriHandler.openUri("https://talasanj.info")
         }
     )
+    }
+}
+@Composable
+private fun XauAnalysisPriceDrawer(
+    quote: GoldSpotQuote?,
+    loading: Boolean
+) {
+    var expanded by remember { mutableStateOf(true) }
+    val uriHandler = LocalUriHandler.current
+
+    Card(
+        onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
+        border = BorderStroke(1.dp, Color(0xFFE9DFCA))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        "منبع قیمت تحلیل: XAU S",
+                        color = TextDark,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "مرجع قیمت زنده برای اعتبارسنجی سیگنال‌های انس",
+                        color = TextGray,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Text(
+                    if (expanded) "⌃" else "⌄",
+                    color = DarkGold,
+                    fontSize = 22.sp
+                )
+            }
+
+            if (expanded) {
+                HorizontalDivider(color = Color(0xFFE9DFCA))
+
+                if (loading && quote == null) {
+                    CircularProgressIndicator(color = DarkGold)
+                    Text("در حال دریافت قیمت XAU S...")
+                }
+
+                quote?.let { q ->
+                    Text("قیمت هر اونس به دلار", color = TextGray)
+
+                    Text(
+                        String.format(
+                            Locale.US,
+                            "%,.2f USD",
+                            q.priceUsdPerTroyOunce
+                        ),
+                        color = DarkGold,
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text(
+                        "زمان قیمت: ${formatTehranTime(q.observedAtMillis)}",
+                        color = TextGray
+                    )
+
+                    Text(
+                        if (q.isFresh) "داده تازه و مرجع اعتبارسنجی فعال است"
+                        else "هشدار: قیمت XAU S تازه نیست؛ سیگنال‌ها غیرفعال می‌مانند",
+                        color = if (q.isFresh) Green else Red
+                    )
+
+                    Text("منبع داده: ${q.source}", color = TextGray)
+                } ?: if (!loading) {
+                    Text(
+                        "قیمت XAU S دریافت نشده است؛ اعتبارسنجی سیگنال فعال نیست.",
+                        color = Red
+                    )
+                }
+
+                Text(
+                    "مشاهده منبع XAU S",
+                    color = DarkGold,
+                    modifier = Modifier.clickable {
+                        uriHandler.openUri("https://xaus.com")
+                    }
+                )
+            }
+        }
     }
 }
