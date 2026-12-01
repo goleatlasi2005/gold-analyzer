@@ -506,8 +506,8 @@ suspend fun refreshSelectedMarket() {
                                 ?: e.message
                                 ?: "خطا در دریافت قیمت انس"
                     }
-                                } finally {
-                    priceLoading = false
+            } finally {
+                priceLoading = false
                 }
 
                 try {
