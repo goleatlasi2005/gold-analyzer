@@ -125,13 +125,27 @@ class XauCandleRepository(
                         previousSeries?.candles.orEmpty() + fetched.candles
                     ).distinctBy { it.openTime }.sortedBy { it.openTime }
                     database.saveCandles(intervalMinutes, mergedCandles)
-                    val fetchedAt = System.currentTimeMillis()
-                    database.saveLastFetchTime(intervalMinutes, fetchedAt)
+                    val previousLatestClose = previousSeries?.candles
+                        ?.maxOfOrNull { it.closeTime } ?: 0L
+                    val fetchedLatestClose = mergedCandles
+                        .maxOfOrNull { it.closeTime } ?: 0L
+                    // When a new completed candle arrives, anchor the next
+                    // refresh to that candle's close, not the HTTP response
+                    // time. If the market has not produced a new candle,
+                    // back off one full timeframe from this check.
+                    val refreshBaseAt = if (
+                        fetchedLatestClose > previousLatestClose
+                    ) {
+                        fetchedLatestClose + 1L
+                    } else {
+                        System.currentTimeMillis()
+                    }
+                    database.saveLastFetchTime(intervalMinutes, refreshBaseAt)
                     val result = fetched.copy(candles = mergedCandles)
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
                             series = result,
-                            savedAt = fetchedAt
+                            savedAt = refreshBaseAt
                         )
                     }
                     result
