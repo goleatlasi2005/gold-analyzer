@@ -6,12 +6,21 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 internal class XauCandleDatabase(context: Context) :
-    SQLiteOpenHelper(context, "xau_candle_history.db", null, 1) {
+    SQLiteOpenHelper(context, "xau_candle_history.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
+        createCandleTable(db)
+        createFetchStateTable(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createFetchStateTable(db)
+    }
+
+    private fun createCandleTable(db: SQLiteDatabase) {
         db.execSQL(
             """
-            CREATE TABLE xau_candles (
+            CREATE TABLE IF NOT EXISTS xau_candles (
                 interval_minutes INTEGER NOT NULL,
                 open_time INTEGER NOT NULL,
                 open REAL NOT NULL,
@@ -25,12 +34,21 @@ internal class XauCandleDatabase(context: Context) :
             """.trimIndent()
         )
         db.execSQL(
-            "CREATE INDEX idx_xau_candles_interval_time " +
+            "CREATE INDEX IF NOT EXISTS idx_xau_candles_interval_time " +
                 "ON xau_candles(interval_minutes, open_time)"
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createFetchStateTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS xau_fetch_state (
+                interval_minutes INTEGER PRIMARY KEY,
+                fetched_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
 
     @Synchronized
     fun readCandles(intervalMinutes: Int): List<Candle> {
@@ -62,6 +80,22 @@ internal class XauCandleDatabase(context: Context) :
     }
 
     @Synchronized
+    fun readLastFetchTime(intervalMinutes: Int): Long? {
+        readableDatabase.query(
+            "xau_fetch_state",
+            arrayOf("fetched_at"),
+            "interval_minutes = ?",
+            arrayOf(intervalMinutes.toString()),
+            null,
+            null,
+            null,
+            "1"
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getLong(0) else null
+        }
+    }
+
+    @Synchronized
     fun saveCandles(intervalMinutes: Int, candles: List<Candle>) {
         if (candles.isEmpty()) return
         val db = writableDatabase
@@ -89,5 +123,19 @@ internal class XauCandleDatabase(context: Context) :
         } finally {
             db.endTransaction()
         }
+    }
+
+    @Synchronized
+    fun saveLastFetchTime(intervalMinutes: Int, fetchedAt: Long) {
+        val values = ContentValues().apply {
+            put("interval_minutes", intervalMinutes)
+            put("fetched_at", fetchedAt)
+        }
+        writableDatabase.insertWithOnConflict(
+            "xau_fetch_state",
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
     }
 }
