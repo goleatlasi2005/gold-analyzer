@@ -11,7 +11,8 @@ data class CombinedTimeframeResult(
     val lastCandleTime: Long?,
     val signal: TradingSignal?,
     val errorMessage: String? = null,
-    val sourceAsOfMillis: Long? = null
+    val sourceAsOfMillis: Long? = null,
+    val lastCandleClose: Double? = null
 )
 
 data class CombinedPeriodResult(
@@ -179,6 +180,9 @@ object CombinedSignalCoordinator {
                 .lastOrNull()
                 ?.closeTime,
             signal = analysis.signal,
+            lastCandleClose = analysis.completedCandles
+                .lastOrNull()
+                ?.close,
             errorMessage = if (analysis.signal == null) {
                 "داده کامل برای محاسبه سیگنال کافی نیست."
             } else {
