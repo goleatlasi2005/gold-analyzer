@@ -78,6 +78,24 @@ object TimeframeAnalysisStore {
                 .sortedBy { it.openTime }
                 .toList()
 
+            // Reuse the previous indicator/signal calculation when the
+            // completed candle set and timeframe configuration are unchanged.
+            // Only refresh the series metadata and calculation timestamp.
+            if (
+                cached != null &&
+                cached.completedCandles == completedCandles &&
+                cached.minimumCandles == config.minimumCandles &&
+                cached.longEmaPeriod == config.longEmaPeriod &&
+                cached.weightPercent == config.weightPercent
+            ) {
+                val reused = cached.copy(
+                    series = series,
+                    loadedAtMillis = nowMillis
+                )
+                cache[key] = reused
+                return@withLock reused
+            }
+
             val signal = SignalEngine.analyze(
                 candles = completedCandles,
                 nowMillis = nowMillis,

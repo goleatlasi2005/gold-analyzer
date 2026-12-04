@@ -56,6 +56,8 @@ GoldAnalyzerApp()
 
 @Composable
 fun GoldAnalyzerApp() {
+val appContext = LocalContext.current.applicationContext
+
 var selectedMarket by remember {
 mutableStateOf("طلای ۱۸ عیار")
 }
@@ -184,7 +186,7 @@ val ayiarRepository = remember { AyiarRepository() }
 val ayiarMarketRepository = remember {
     AyiarMarketCandleRepository(ayiarRepository)
 }
-val xauCandleRepository = remember { XauCandleRepository() }
+val xauCandleRepository = remember { XauCandleRepository(appContext) }
 val mesghalRepository = remember { MesghalRepository() }
 val refreshMutex = remember { Mutex() }  
 val combinedRefreshMutex = remember { Mutex() } 
@@ -271,7 +273,7 @@ suspend fun loadXauChart() {
     try {
         val newCandles = xauCandleRepository.getCandles(
             intervalMinutes = intervalMinutes,
-            forceRefresh = true
+            forceRefresh = false
         )
 
         if (newCandles.candles.isEmpty()) {
@@ -361,7 +363,7 @@ suspend fun refreshXauShortTermCombined() {
             xauShortTermCombined =
                 CombinedSignalCoordinator.loadShortTerm(
                     repository = xauCandleRepository,
-forceRefresh = true
+                    forceRefresh = false
                 )
         } catch (e: CancellationException) {
             throw e
@@ -401,9 +403,9 @@ suspend fun refreshXauMediumTermCombined() {
         try {
             xauMediumTermCombined =
                 CombinedSignalCoordinator.loadMediumTerm(
-    repository = xauCandleRepository,
-    forceRefresh = true
-)
+                    repository = xauCandleRepository,
+                    forceRefresh = false
+                )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -433,7 +435,7 @@ suspend fun refreshXauSnapshot() {
                 repository = xauCandleRepository,
                 selectedIntervalMinutes = intervalMinutes,
                 nowMillis = System.currentTimeMillis(),
-                forceRefresh = true
+                forceRefresh = false
             )
 
             // نمودار و تحلیل اختصاصی
@@ -1595,9 +1597,9 @@ entryPriceNote = ayiarSignalPricing?.sourceNote
                                     candleTime = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.closeTime,
                                     sourceAsOfMillis = activeXauTimeframeAnalysis.series.sourceAsOfMillis,
 priceInUsd = true,
-livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
-quoteObservedAtMillis = xauQuoteObservedAtMillis,
-quoteFresh = xauQuoteFresh,
+livePrice = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.close,
+quoteObservedAtMillis = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.closeTime,
+quoteFresh = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.close != null,
                                     candleFreshnessIntervalMinutes = intervalMinutes,
                                     signalLifecycleKey = "individual-${intervalMinutes}"
                                 )
@@ -2165,9 +2167,9 @@ private fun CombinedPeriodContent(
                         sourceAsOfMillis = timeframe.sourceAsOfMillis,
                         intervalMinutes = timeframeInterval,
                         lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
-                        livePrice = livePrice,
-                        quoteObservedAtMillis = quoteObservedAtMillis,
-                        quoteFresh = quoteFresh,
+                        livePrice = timeframe.lastCandleClose,
+                        quoteObservedAtMillis = timeframe.lastCandleTime,
+                        quoteFresh = timeframe.lastCandleClose != null,
                         validateLivePrice = validateLivePrice
                     )
                 } else if (validateLivePrice) {
@@ -2194,6 +2196,35 @@ private fun CombinedPeriodContent(
                         color = Red,
                         fontSize = 12.sp
                     )
+
+                    if (timeframeSignal.type != SignalType.HOLD) {
+                        Text(
+                            "سطوح مدیریت ریسک سیگنال منقضی‌شده:",
+                            color = DarkGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "حد ضرر (SL): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.stopLoss)}",
+                            color = Red,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            "حد سود اول (TP1): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.takeProfit1)}",
+                            color = Green,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            "حد سود دوم (TP2): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.takeProfit2)}",
+                            color = Green,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            "حد سود سوم (TP3): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.takeProfit3)}",
+                            color = Green,
+                            fontSize = 12.sp
+                        )
+                    }
                 } else {
                     val direction = when (timeframeSignal.type) {
                         SignalType.BUY -> "خرید"
@@ -2260,9 +2291,9 @@ private fun CombinedPeriodContent(
             oneWayMarket = oneWayMarket,
             priceInUsd = priceInUsd,
             showRiskLevels = false,
-            livePrice = livePrice,
-            quoteObservedAtMillis = quoteObservedAtMillis,
-            quoteFresh = quoteFresh,
+            livePrice = primary?.lastCandleClose,
+            quoteObservedAtMillis = primary?.lastCandleTime,
+            quoteFresh = primary?.lastCandleClose != null,
             validateLivePrice = validateLivePrice,
             candleFreshnessIntervalMinutes = if (validateCandleFreshness) {
                 timeframeIntervalMinutes(primaryTimeframeLabel)
@@ -2710,7 +2741,7 @@ private fun timeframeIntervalMinutes(label: String): Int? {
 }
 
 /**
- * سیگنال XAU فقط تا زمانی قابل اجراست که کندل تازه‌ای در بازه مورد انتظار دریافت شود.
+ * اعتبار سیگنال XAU بر اساس زمان آخرین کندل کامل سنجیده می‌شود، نه سن پاسخ HTTP.
  * این کنترل فقط در کارت‌های انس فعال می‌شود و منطق عیار را تغییر نمی‌دهد.
  */
 /**
@@ -2760,7 +2791,10 @@ private fun rememberXauSignalInactiveReason(
             signal = signal,
             livePrice = livePrice,
             observedAtMillis = quoteObservedAtMillis,
-            quoteFresh = quoteFresh
+            quoteFresh = quoteFresh,
+            maxQuoteAgeMillis = (
+                (intervalMinutes?.takeIf { it > 0 }?.toLong() ?: 1440L) * 60_000L
+            ) + xauCandleGraceMillis(intervalMinutes ?: 0)
         )
     } else {
         null
@@ -2804,17 +2838,14 @@ private fun xauCandleInactiveReason(
 ): String? {
 
     val sourceTime = sourceAsOfMillis
-        ?: return "زمان به‌روزرسانی منبع XAU S دریافت نشده است؛ سیگنال تا دریافت زمان معتبر غیرفعال است."
+        ?: return "زمان به‌روزرسانی پاسخ Twelve Data دریافت نشده است؛ سیگنال تا دریافت زمان معتبر غیرفعال است."
 
     if (sourceTime <= 0L || sourceTime > nowMillis) {
-        return "زمان پاسخ منبع XAU S معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
+        return "زمان پاسخ Twelve Data معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
     }
 
-    val sourceAgeMillis = nowMillis - sourceTime
-
-    if (sourceAgeMillis > 120_000L) {
-        return "داده منبع XAU S بیش از دو دقیقه از ساعت گوشی عقب است؛ سیگنال تا دریافت داده تازه غیرفعال است."
-    }
+    // سن پاسخ HTTP به‌تنهایی معیار انقضای سیگنال نیست.
+    // اعتبار داده بر اساس زمان آخرین کندل کامل در پایین بررسی می‌شود.
 
     val lastCloseTime = candleTime
         ?: return "زمان آخرین کندل مشخص نیست؛ سیگنال تا دریافت داده معتبر غیرفعال است."
@@ -3313,12 +3344,12 @@ private fun XauAnalysisPriceDrawer(
             ) {
                 Column {
                     Text(
-                        "منبع قیمت تحلیل: XAU S",
+                        "قیمت کمکی بازار: XAUS",
                         color = TextDark,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "مرجع قیمت زنده برای اعتبارسنجی سیگنال‌های انس",
+                        "نمایش اطلاعاتی؛ در محاسبه یا اعتبارسنجی سیگنال استفاده نمی‌شود",
                         color = TextGray,
                         fontSize = 12.sp
                     )
@@ -3336,7 +3367,7 @@ private fun XauAnalysisPriceDrawer(
 
                 if (loading && quote == null) {
                     CircularProgressIndicator(color = DarkGold)
-                    Text("در حال دریافت قیمت XAU S...")
+                    Text("در حال دریافت قیمت کمکی XAUS...")
                 }
 
                 quote?.let { q ->
@@ -3359,15 +3390,15 @@ private fun XauAnalysisPriceDrawer(
                     )
 
                     Text(
-                        if (q.isFresh) "داده تازه و مرجع اعتبارسنجی فعال است"
-                        else "هشدار: قیمت XAU S تازه نیست؛ سیگنال‌ها غیرفعال می‌مانند",
+                        if (q.isFresh) "قیمت کمکی تازه است"
+                        else "هشدار: قیمت کمکی XAUS تازه نیست",
                         color = if (q.isFresh) Green else Red
                     )
 
                     Text("منبع داده: ${q.source}", color = TextGray)
                                 } ?: if (!loading) {
                     Text(
-                        "قیمت XAU S دریافت نشده است؛ اعتبارسنجی سیگنال فعال نیست.",
+                        "قیمت کمکی XAUS دریافت نشده است.",
                         color = Red
                     )
                 } else {

@@ -15,5 +15,8 @@ data class CandleSeries(
     val symbol: String,
     val interval: String,
     val candles: List<Candle>,
-    val sourceAsOfMillis: Long? = null
+    // Timestamp of the latest completed market candle, not the HTTP response.
+    val sourceAsOfMillis: Long? = null,
+    // Local time when the provider response was received.
+    val fetchedAtMillis: Long? = null
 )

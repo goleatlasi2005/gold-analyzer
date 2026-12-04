@@ -1,6 +1,6 @@
-
 package com.goldanalyzer
 
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -20,9 +20,20 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.DayOfWeek
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
+    context: Context,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -31,74 +42,122 @@ class XauCandleRepository(
         .build()
 ) : MarketCandleRepository {
 
+    companion object {
+        private const val WORKER_URL =
+            "https://gold-analyzer-twelvedata.gole-atlasi2005.workers.dev/candles"
+        private const val REQUEST_SPACING_MILLIS = 8_500L
+        private val INTRADAY_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+        // MT5's observed session schedule follows New York DST:
+        // 14:25–16:30 New York = 21:55–00:00 Tehran in summer,
+        // and 22:55–01:00 Tehran in winter.
+        private val MARKET_SESSION_ZONE = ZoneId.of("America/New_York")
+        private val DAILY_SESSION_START = LocalTime.of(14, 25)
+        private val DAILY_SESSION_END = LocalTime.of(16, 30)
+    }
+
     private data class CacheEntry(
         val series: CandleSeries,
         val savedAt: Long
     )
 
+    private val database = XauCandleDatabase(context.applicationContext)
     private val cacheMutex = Mutex()
+    private val requestQueueMutex = Mutex()
+    private var lastRequestStartedAt = 0L
     private val cache = mutableMapOf<Int, CacheEntry>()
     private val inFlight = mutableMapOf<Int, Deferred<CandleSeries>>()
-
-    private val requestScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val requestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override suspend fun getCandles(
         intervalMinutes: Int,
         forceRefresh: Boolean
     ): CandleSeries = withContext(Dispatchers.IO) {
-
         require(intervalMinutes in listOf(5, 15, 30, 60, 240, 0)) {
             "تایم‌فریم انس معتبر نیست"
         }
 
         val now = System.currentTimeMillis()
-
-        val minimumRefreshInterval =
-            if (intervalMinutes == 0) 5 * 60_000L else 15_000L
-
+        val minimumRefreshInterval = minimumRefreshIntervalMillis(intervalMinutes)
         var shouldStart = false
+        var taskToStart: Deferred<CandleSeries>? = null
 
         val task = cacheMutex.withLock {
-
-            val cached = cache[intervalMinutes]
-
+            val cached = cache[intervalMinutes] ?: run {
+                val storedCandles = database.readCandles(intervalMinutes)
+                if (storedCandles.isEmpty()) {
+                    null
+                } else {
+                    val storedSeries = CandleSeries(
+                        symbol = "XAUUSD",
+                        interval = intervalLabel(intervalMinutes),
+                        candles = storedCandles,
+                        sourceAsOfMillis = storedCandles.maxOfOrNull { it.closeTime },
+                        fetchedAtMillis = database.readLastFetchTime(intervalMinutes)
+                    )
+                    // A database-restored entry uses savedAt=0 to force a
+                    // fresh provider check, but its candles can be shown now.
+                    val lastFetchTime = database.readLastFetchTime(intervalMinutes)
+                        ?: (storedCandles.maxOfOrNull { it.closeTime }?.plus(1L) ?: 0L)
+                    CacheEntry(storedSeries, lastFetchTime).also {
+                        cache[intervalMinutes] = it
+                    }
+                }
+            }
             if (
                 !forceRefresh &&
                 cached != null &&
+                cached.savedAt > 0L &&
                 now - cached.savedAt < minimumRefreshInterval
             ) {
                 return@withLock CompletableDeferred(cached.series)
             }
 
             val running = inFlight[intervalMinutes]
+            if (running != null) return@withLock running
 
-            if (running != null) {
-                return@withLock running
-            }
-
-            val newTask = requestScope.async(
-                start = CoroutineStart.LAZY
-            ) {
+            val newTask = requestScope.async(start = CoroutineStart.LAZY) {
                 try {
-                    val result = fetchCandles(intervalMinutes)
-
+                    val previousSeries = cacheMutex.withLock {
+                        cache[intervalMinutes]?.series
+                    }
+                    val fetched = fetchCandles(intervalMinutes, previousSeries)
+                    val mergedCandles = (
+                        previousSeries?.candles.orEmpty() + fetched.candles
+                    ).distinctBy { it.openTime }.sortedBy { it.openTime }
+                    database.saveCandles(intervalMinutes, mergedCandles)
+                    val previousLatestClose = previousSeries?.candles
+                        ?.maxOfOrNull { it.closeTime } ?: 0L
+                    val fetchedLatestClose = mergedCandles
+                        .maxOfOrNull { it.closeTime } ?: 0L
+                    // When a new completed candle arrives, anchor the next
+                    // refresh to that candle's close, not the HTTP response
+                    // time. If the market has not produced a new candle,
+                    // back off one full timeframe from this check.
+                    val refreshBaseAt = if (
+                        fetchedLatestClose > previousLatestClose
+                    ) {
+                        fetchedLatestClose + 1L
+                    } else {
+                        System.currentTimeMillis()
+                    }
+                    database.saveLastFetchTime(intervalMinutes, refreshBaseAt)
+                    val result = fetched.copy(
+                        candles = mergedCandles,
+                        sourceAsOfMillis = mergedCandles.maxOfOrNull { it.closeTime }
+                    )
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
                             series = result,
-                            savedAt = System.currentTimeMillis()
+                            savedAt = refreshBaseAt
                         )
                     }
-
                     result
-
                 } finally {
                     cacheMutex.withLock {
                         if (
                             inFlight[intervalMinutes] ===
-                            kotlinx.coroutines.currentCoroutineContext()[
-                                kotlinx.coroutines.Job
-                            ]
+                            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
                         ) {
                             inFlight.remove(intervalMinutes)
                         }
@@ -108,195 +167,187 @@ class XauCandleRepository(
 
             inFlight[intervalMinutes] = newTask
             shouldStart = true
+            taskToStart = newTask
+
+            // Fresh persisted entries have already returned above. Only
+            // stale entries reach this point and start a provider request.
             newTask
         }
 
-        if (shouldStart) {
-            task.start()
-        }
+        if (shouldStart) taskToStart?.start()
 
         try {
             task.await()
-
         } catch (e: CancellationException) {
             throw e
-
         } catch (e: Exception) {
-
             val previous = cacheMutex.withLock {
                 cache[intervalMinutes]?.series
             }
-
-            if (previous != null) {
-                previous
-            } else {
-                throw e
-            }
+            if (previous != null) previous else throw e
         }
+    }
+
+    private fun minimumRefreshIntervalMillis(intervalMinutes: Int): Long {
+        val durationMillis = (if (intervalMinutes == 0) 1440L else intervalMinutes.toLong()) *
+            60_000L
+        val refreshDelay = when (intervalMinutes) {
+            5, 15, 30 -> 5_000L
+            60, 240 -> 10_000L
+            else -> 20_000L
+        }
+        return durationMillis + refreshDelay
+    }
+
+    private fun intervalLabel(intervalMinutes: Int): String = when (intervalMinutes) {
+        0 -> "1day"
+        60 -> "1h"
+        240 -> "4h"
+        else -> "${intervalMinutes}min"
     }
 
     private suspend fun fetchCandles(
-        intervalMinutes: Int
+        intervalMinutes: Int,
+        previousSeries: CandleSeries?
     ): CandleSeries = withContext(Dispatchers.IO) {
+            val sourceInterval = when (intervalMinutes) {
+                5 -> "5min"
+                15 -> "15min"
+                30 -> "30min"
+                60 -> "1h"
+                240 -> "4h"
+                else -> "1day"
+            }
+            val outputSize = when (intervalMinutes) {
+                5, 15 -> 5000
+                30, 60 -> 2000
+                240 -> 1000
+                else -> 500
+            }
 
-        val sourceInterval = when (intervalMinutes) {
-            240 -> "60m"
-            0 -> "1d"
-            else -> "${intervalMinutes}m"
-        }
+            val durationMillis = (if (intervalMinutes == 0) 1440L else intervalMinutes.toLong()) *
+                60_000L
+            val latestSaved = previousSeries?.candles?.maxByOrNull { it.openTime }
+            val estimatedMissingBars = latestSaved?.let {
+                ((System.currentTimeMillis() - it.closeTime).coerceAtLeast(0L) / durationMillis)
+            } ?: Long.MAX_VALUE
 
-        val range = when (intervalMinutes) {
-            5, 15 -> "5d"
-            30, 60 -> "1mo"
-            240 -> "3mo"
-            else -> "1y"
-        }
-
-        val request = Request.Builder()
-            .url(
-                "https://xaus.com/api/v1/chart" +
-                    "?symbol=xau" +
-                    "&range=$range" +
-                    "&interval=$sourceInterval"
-            )
-            .header("Accept", "application/json")
-            .header("User-Agent", "Mozilla/5.0")
-            .get()
-            .build()
-
-        var lastError: IOException? = null
-
-        for (attempt in 0..1) {
-
-            currentCoroutineContext().ensureActive()
-
-            try {
-                httpClient.newCall(request).execute().use { response ->
-
-                    currentCoroutineContext().ensureActive()
-
-                    if (!response.isSuccessful) {
-                        error("خطای دریافت کندل انس: ${response.code}")
-                    }
-
-                    val body = response.body?.string()
-                        ?: error("پاسخی برای نمودار انس دریافت نشد")
-
-                    currentCoroutineContext().ensureActive()
-
-                    return@withContext parseCandles(
-                        body = body,
-                        intervalMinutes = intervalMinutes
+            // If the app was offline long enough to exceed the provider's
+            // 5000-record window, reload the latest full window to restore
+            // enough recent history for analysis.
+            val useIncremental = latestSaved != null && estimatedMissingBars < 4500L
+            val startDate = if (useIncremental) {
+                if (intervalMinutes == 0) {
+                    Instant.ofEpochMilli(latestSaved!!.openTime)
+                        .atZone(ZoneOffset.UTC)
+                        .toLocalDate()
+                        .plusDays(1)
+                        .format(DateTimeFormatter.ISO_LOCAL_DATE)
+                } else {
+                    INTRADAY_FORMATTER.format(
+                        Instant.ofEpochMilli(latestSaved!!.openTime)
+                            .atZone(ZoneOffset.UTC)
+                            .toLocalDateTime()
                     )
                 }
+            } else null
 
-            } catch (e: CancellationException) {
-                throw e
+            val requestUrl = buildString {
+                append("$WORKER_URL?interval=$sourceInterval")
+                if (startDate != null) {
+                    append("&start_date=")
+                    append(java.net.URLEncoder.encode(startDate, "UTF-8"))
+                    append("&order=asc")
+                } else {
+                    append("&outputsize=$outputSize")
+                    append("&order=desc")
+                }
+            }
 
-            } catch (e: IOException) {
+            val requestBuilder = Request.Builder()
+                .url(requestUrl)
+                .header("Accept", "application/json")
+                .header("User-Agent", "GoldAnalyzer/1.0")
+                .header("Cache-Control", "no-cache")
+                .get()
 
+            BuildConfig.GOLD_WORKER_CLIENT_TOKEN
+                .takeIf { it.isNotBlank() }
+                ?.let { requestBuilder.header("X-Client-Token", it) }
+
+            val request = requestBuilder.build()
+
+            requestQueueMutex.withLock {
                 currentCoroutineContext().ensureActive()
-                lastError = e
+                val waitMillis = REQUEST_SPACING_MILLIS -
+                    (System.currentTimeMillis() - lastRequestStartedAt)
+                if (lastRequestStartedAt > 0L && waitMillis > 0L) {
+                    delay(waitMillis)
+                }
+                currentCoroutineContext().ensureActive()
+                lastRequestStartedAt = System.currentTimeMillis()
 
-                if (attempt == 0) {
-                    delay(500L)
+                httpClient.newCall(request).execute().use { response ->
+                    currentCoroutineContext().ensureActive()
+                    if (!response.isSuccessful) {
+                        val detail = response.body?.string()?.take(300).orEmpty()
+                        error("خطای دریافت کندل انس از Twelve Data: HTTP ${response.code} ${detail}")
+                    }
+                    val body = response.body?.string()
+                        ?: error("پاسخی برای کندل‌های انس دریافت نشد")
+                    // زمان واقعی دریافت پاسخ روی دستگاه؛ هدر Date سرور ممکن است قدیمی یا نامعتبر باشد.
+                    val receivedAt = System.currentTimeMillis()
+                    parseCandles(
+                        body = body,
+                        intervalMinutes = intervalMinutes,
+                        fetchedAtMillis = receivedAt
+                    )
                 }
             }
         }
-
-        throw (
-            lastError
-                ?: IOException("ارتباط با سرور انس برقرار نشد")
-            )
-    }
 
     private suspend fun parseCandles(
         body: String,
-        intervalMinutes: Int
+        intervalMinutes: Int,
+        fetchedAtMillis: Long
     ): CandleSeries {
-
         val root = JSONObject(body)
+        val dataObject = root.optJSONObject("data")
+        val values = root.optJSONArray("values")
+            ?: dataObject?.optJSONArray("values")
+            ?: root.optJSONArray("candles")
+            ?: error("فهرست کندل‌های Twelve Data در پاسخ وجود ندارد")
 
-        val sourceAsOfMillis = runCatching {
-            val asOf = root
-                .optJSONObject("data_state")
-                ?.optString("as_of")
-                ?.takeIf { it.isNotBlank() }
-                ?: return@runCatching null
-
-            Instant.parse(asOf).toEpochMilli()
-        }.getOrNull()
-
-        val points = root.optJSONArray("points")
-            ?: error("اطلاعات کندل انس در پاسخ وجود ندارد")
-
-        val durationMinutes = when (intervalMinutes) {
-            0 -> 1440
-            240 -> 60
-            else -> intervalMinutes
-        }
-
+        val durationMinutes = if (intervalMinutes == 0) 1440 else intervalMinutes
         val durationMillis = durationMinutes * 60_000L
+        val nowMillis = System.currentTimeMillis()
         val candles = mutableListOf<Candle>()
 
-        for (i in 0 until points.length()) {
+        for (i in 0 until values.length()) {
+            if (i % 100 == 0) currentCoroutineContext().ensureActive()
+            val item = values.optJSONObject(i) ?: continue
 
-            if (i % 100 == 0) {
-                currentCoroutineContext().ensureActive()
-            }
+            val dateTime = item.optString("datetime").takeIf { it.isNotBlank() }
+                ?: item.optString("date").takeIf { it.isNotBlank() }
+                ?: continue
+            val open = item.optString("open").toDoubleOrNull() ?: continue
+            val high = item.optString("high").toDoubleOrNull() ?: continue
+            val low = item.optString("low").toDoubleOrNull() ?: continue
+            val close = item.optString("close").toDoubleOrNull() ?: continue
+            val volume = item.optString("volume").toDoubleOrNull() ?: 0.0
 
-            val item = points.optJSONObject(i) ?: continue
+            val openTime = parseOpenTime(dateTime, intervalMinutes) ?: continue
+            if (openTime <= 0L || openTime > Long.MAX_VALUE - durationMillis) continue
 
-            val timestamp = item.optLong("t", 0L)
-            val open = item.optDouble("o", Double.NaN)
-            val high = item.optDouble("h", Double.NaN)
-            val low = item.optDouble("l", Double.NaN)
-            val close = item.optDouble("c", Double.NaN)
-            val volume = item.optDouble("v", 0.0)
-
-            if (
-                timestamp <= 0L ||
-                !open.isFinite() ||
-                !high.isFinite() ||
-                !low.isFinite() ||
-                !close.isFinite() ||
-                !volume.isFinite() ||
-                open <= 0.0 ||
-                high <= 0.0 ||
-                low <= 0.0 ||
-                close <= 0.0 ||
-                volume < 0.0 ||
-                high < low ||
-                high < maxOf(open, close) ||
-                low > minOf(open, close)
-            ) {
-                continue
-            }
-
-            val openTime = if (timestamp < 10_000_000_000L) {
-                if (timestamp > Long.MAX_VALUE / 1000L) {
-                    continue
-                }
-                timestamp * 1000L
-            } else {
-                timestamp
-            }
-
-            if (
-                openTime <= 0L ||
-                openTime > Long.MAX_VALUE - durationMillis
-            ) {
-                continue
-            }
-
-            // زمان شروع کندل باید روی مرز زمانی تایم‌فریم باشد.
-            // نقاط لحظه‌ای با زمان نامنظم وارد تحلیل نمی‌شوند.
+            // Twelve Data's native XAU/USD 4h candles do not use one
+            // fixed UTC grid year-round. Their start times shift seasonally,
+            // so validate their OHLC/time range but do not reject them by
+            // modulo against a fixed 00/04/08/12/16/20 UTC boundary.
             if (
                 intervalMinutes != 0 &&
+                intervalMinutes != 240 &&
                 openTime % durationMillis != 0L
-            ) {
-                continue
-            }
+            ) continue
 
             val candle = Candle(
                 openTime = openTime,
@@ -308,103 +359,197 @@ class XauCandleRepository(
                 closeTime = openTime + durationMillis - 1L
             )
 
-            if (isValidCandle(candle)) {
+            if (
+                isValidCandle(candle) &&
+                candle.closeTime <= nowMillis &&
+                isTradingSessionCandle(
+                    dateTime = dateTime,
+                    intervalMinutes = intervalMinutes,
+                    openTime = candle.openTime,
+                    closeTime = candle.closeTime
+                )
+            ) {
                 candles.add(candle)
             }
         }
 
         currentCoroutineContext().ensureActive()
-
-        val sorted = candles
-            .distinctBy { it.openTime }
-            .sortedBy { it.openTime }
-
+        val sorted = candles.distinctBy { it.openTime }.sortedBy { it.openTime }
         if (sorted.isEmpty()) {
-            error("هیچ کندل معتبری برای انس دریافت نشد")
+            error("هیچ کندل کامل و معتبری از Twelve Data دریافت نشد")
         }
 
-        val result = if (intervalMinutes == 240) {
-
-            sorted
-                .groupBy { it.openTime / 14_400_000L }
-                .values
-                .mapNotNull { group ->
-
-                    val ordered = group.sortedBy { it.openTime }
-
-                    if (ordered.size != 4) {
-                        return@mapNotNull null
-                    }
-
-                    val first = ordered.first()
-                    val last = ordered.last()
-
-                    val isComplete = ordered.zipWithNext()
-                        .all { (a, b) ->
-                            b.openTime - a.openTime == 3_600_000L
-                        }
-
-                    if (!isComplete) {
-                        return@mapNotNull null
-                    }
-
-                    val bucketStart =
-                        (first.openTime / 14_400_000L) *
-                            14_400_000L
-
-                    val aggregated = Candle(
-                        openTime = bucketStart,
-                        open = first.open,
-                        high = ordered.maxOf { it.high },
-                        low = ordered.minOf { it.low },
-                        close = last.close,
-                        volume = ordered.sumOf { it.volume },
-                        closeTime = bucketStart +
-                            14_400_000L - 1L
-                    )
-
-                    aggregated.takeIf { isValidCandle(it) }
-                }
-
-        } else {
-            sorted
-        }
-
-        currentCoroutineContext().ensureActive()
-
-        if (result.isEmpty()) {
-            error("کندل کامل برای تایم‌فریم انتخاب‌شده دریافت نشد")
-        }
+        // Keep market-data time separate from transport time. The latest
+        // completed candle is the source timestamp used by signal freshness;
+        // fetchedAtMillis only records when this HTTP response arrived.
+        val latestCandleClose = sorted.maxOfOrNull { it.closeTime }
 
         return CandleSeries(
             symbol = "XAUUSD",
-            interval = if (intervalMinutes == 0) {
-                "1d"
-            } else {
-                "${intervalMinutes}m"
+            interval = if (intervalMinutes == 0) "1day" else when (intervalMinutes) {
+                60 -> "1h"
+                240 -> "4h"
+                else -> "${intervalMinutes}min"
             },
-            candles = result,
-            sourceAsOfMillis = sourceAsOfMillis
+            candles = sorted,
+            sourceAsOfMillis = latestCandleClose,
+            fetchedAtMillis = fetchedAtMillis.takeIf { it > 0L }
         )
     }
+
+    private fun parseOpenTime(value: String, intervalMinutes: Int): Long? {
+        return try {
+            if (intervalMinutes == 0) {
+                LocalDate.parse(value.take(10))
+                    .minusDays(1)
+                    .atTime(20, 0)
+                    .toInstant(ZoneOffset.UTC)
+                    .toEpochMilli()
+            } else {
+                val normalized = value.replace('T', ' ')
+                LocalDateTime.parse(normalized, INTRADAY_FORMATTER)
+                    .toInstant(ZoneOffset.UTC)
+                    .toEpochMilli()
+            }
+        } catch (_: DateTimeParseException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readSourceTimestamp(root: JSONObject): Long? {
+        val candidates = listOf(
+            root.opt("sourceAsOfMillis"),
+            root.opt("source_as_of"),
+            root.opt("asOf"),
+            root.opt("as_of"),
+            root.optJSONObject("meta")?.opt("asOf"),
+            root.optJSONObject("meta")?.opt("as_of")
+        )
+
+        for (candidate in candidates) {
+            when (candidate) {
+                is Number -> {
+                    val value = candidate.toLong()
+                    if (value > 0L) return if (value < 10_000_000_000L) value * 1000L else value
+                }
+                is String -> {
+                    val value = candidate.trim()
+                    if (value.isEmpty() || value == "null") continue
+                    value.toLongOrNull()?.let {
+                        if (it > 0L) return if (it < 10_000_000_000L) it * 1000L else it
+                    }
+                    runCatching { Instant.parse(value).toEpochMilli() }
+                        .getOrNull()
+                        ?.takeIf { it > 0L }
+                        ?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseHttpDateMillis(value: String): Long? =
+        runCatching {
+            java.time.ZonedDateTime.parse(value, RFC_1123_DATE_TIME)
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull()
 
     override suspend fun getDailyCandles(
         count: Int,
         forceRefresh: Boolean
     ): CandleSeries {
+        require(count > 0) { "تعداد کندل باید بیشتر از صفر باشد" }
+        val dailySeries = getCandles(intervalMinutes = 0, forceRefresh = forceRefresh)
+        return dailySeries.copy(candles = dailySeries.candles.takeLast(count))
+    }
 
-        require(count > 0) {
-            "تعداد کندل باید بیشتر از صفر باشد"
+    /**
+     * Removes candles that belong to known XAU market closures.
+     *
+     * Twelve Data intraday datetimes are parsed as UTC above. The observed
+     * MT5 pause follows New York daylight-saving time:
+     * - Daily: 14:25–16:30 New York (21:55–00:00 Tehran in summer;
+     *   22:55–01:00 Tehran in winter).
+     * - Weekly: Friday 14:25 New York to Sunday 16:30 New York.
+     *
+     * Short intraday candles are excluded whenever any part overlaps a
+     * closed session, preventing partially synthetic OHLC from entering
+     * indicators. A 4h candle is excluded only when it is wholly inside
+     * the weekly closure; boundary candles are retained because they also
+     * contain a substantial active-market segment. Daily bars use their
+     * Twelve Data date label (the date on which the daily bar closes), so
+     * Saturday and Sunday labels are weekend-only partial bars and are
+     * excluded. Daily bars are not filtered by the short daily pause.
+     */
+    private fun isTradingSessionCandle(
+        dateTime: String,
+        intervalMinutes: Int,
+        openTime: Long,
+        closeTime: Long
+    ): Boolean {
+        if (intervalMinutes == 0) {
+            val labelDate = runCatching {
+                LocalDate.parse(dateTime.take(10))
+            }.getOrNull() ?: return false
+
+            return labelDate.dayOfWeek != DayOfWeek.SATURDAY &&
+                labelDate.dayOfWeek != DayOfWeek.SUNDAY
         }
 
-        val dailySeries = getCandles(
-            intervalMinutes = 0,
-            forceRefresh = forceRefresh
-        )
+        val barStart = Instant.ofEpochMilli(openTime).atZone(MARKET_SESSION_ZONE)
+        val barEnd = Instant.ofEpochMilli(closeTime + 1L).atZone(MARKET_SESSION_ZONE)
+        val isFourHour = intervalMinutes == 240
 
-        return dailySeries.copy(
-            candles = dailySeries.candles.takeLast(count)
-        )
+        var date = barStart.toLocalDate().minusDays(7)
+        val lastDate = barEnd.toLocalDate().plusDays(1)
+
+        while (!date.isAfter(lastDate)) {
+            if (date.dayOfWeek == DayOfWeek.FRIDAY) {
+                val weeklyClose = LocalDateTime.of(
+                    date,
+                    DAILY_SESSION_START
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
+                val weeklyOpen = LocalDateTime.of(
+                    date.plusDays(2),
+                    DAILY_SESSION_END
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
+
+                if (isFourHour) {
+                    val whollyInsideWeeklyClosure =
+                        !barStart.toInstant().isBefore(weeklyClose) &&
+                            !barEnd.toInstant().isAfter(weeklyOpen)
+                    if (whollyInsideWeeklyClosure) return false
+                } else {
+                    val overlapsWeeklyClosure =
+                        barStart.toInstant().isBefore(weeklyOpen) &&
+                            barEnd.toInstant().isAfter(weeklyClose)
+                    if (overlapsWeeklyClosure) return false
+                }
+            }
+
+            if (!isFourHour) {
+                val dailyPauseStart = LocalDateTime.of(
+                    date,
+                    DAILY_SESSION_START
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
+                val dailyPauseEnd = LocalDateTime.of(
+                    date,
+                    DAILY_SESSION_END
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
+
+                val overlapsDailyPause =
+                    barStart.toInstant().isBefore(dailyPauseEnd) &&
+                        barEnd.toInstant().isAfter(dailyPauseStart)
+                if (overlapsDailyPause) return false
+            }
+
+            date = date.plusDays(1)
+        }
+
+        return true
     }
 
     private fun isValidCandle(candle: Candle): Boolean {

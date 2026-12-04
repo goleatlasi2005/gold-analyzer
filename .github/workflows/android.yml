@@ -27,6 +27,8 @@ jobs:
           gradle-version: "8.9"
 
       - name: Build debug APK
+        env:
+          GOLD_WORKER_CLIENT_TOKEN: ${{ secrets.GOLD_WORKER_CLIENT_TOKEN }}
         run: gradle assembleDebug
 
       - name: Upload debug APK

@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val goldWorkerClientToken = providers.gradleProperty("GOLD_WORKER_CLIENT_TOKEN")
+    .orElse(providers.environmentVariable("GOLD_WORKER_CLIENT_TOKEN"))
+    .orElse("")
+
+
 android {
     namespace = "com.goldanalyzer"
     compileSdk = 35
@@ -14,10 +19,16 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        buildConfigField(
+            "String",
+            "GOLD_WORKER_CLIENT_TOKEN",
+            "\"${goldWorkerClientToken.get().replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        )
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
