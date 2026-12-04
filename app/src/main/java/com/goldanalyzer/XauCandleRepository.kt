@@ -1,4 +1,3 @@
-
 package com.goldanalyzer
 
 import kotlinx.coroutines.CancellationException
@@ -20,6 +19,13 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
@@ -31,38 +37,40 @@ class XauCandleRepository(
         .build()
 ) : MarketCandleRepository {
 
+    companion object {
+        private const val WORKER_URL =
+            "https://gold-analyzer-twelvedata.gole-atlasi2005.workers.dev/candles"
+        private const val REQUEST_SPACING_MILLIS = 8_500L
+        private val INTRADAY_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+    }
+
     private data class CacheEntry(
         val series: CandleSeries,
         val savedAt: Long
     )
 
     private val cacheMutex = Mutex()
+    private val requestQueueMutex = Mutex()
+    private var lastRequestStartedAt = 0L
     private val cache = mutableMapOf<Int, CacheEntry>()
     private val inFlight = mutableMapOf<Int, Deferred<CandleSeries>>()
-
-    private val requestScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val requestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override suspend fun getCandles(
         intervalMinutes: Int,
         forceRefresh: Boolean
     ): CandleSeries = withContext(Dispatchers.IO) {
-
         require(intervalMinutes in listOf(5, 15, 30, 60, 240, 0)) {
             "تایم‌فریم انس معتبر نیست"
         }
 
         val now = System.currentTimeMillis()
-
-        val minimumRefreshInterval =
-            if (intervalMinutes == 0) 5 * 60_000L else 15_000L
-
+        val minimumRefreshInterval = minimumRefreshIntervalMillis(intervalMinutes)
         var shouldStart = false
 
         val task = cacheMutex.withLock {
-
             val cached = cache[intervalMinutes]
-
             if (
                 !forceRefresh &&
                 cached != null &&
@@ -72,33 +80,23 @@ class XauCandleRepository(
             }
 
             val running = inFlight[intervalMinutes]
+            if (running != null) return@withLock running
 
-            if (running != null) {
-                return@withLock running
-            }
-
-            val newTask = requestScope.async(
-                start = CoroutineStart.LAZY
-            ) {
+            val newTask = requestScope.async(start = CoroutineStart.LAZY) {
                 try {
                     val result = fetchCandles(intervalMinutes)
-
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
                             series = result,
                             savedAt = System.currentTimeMillis()
                         )
                     }
-
                     result
-
                 } finally {
                     cacheMutex.withLock {
                         if (
                             inFlight[intervalMinutes] ===
-                            kotlinx.coroutines.currentCoroutineContext()[
-                                kotlinx.coroutines.Job
-                            ]
+                            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
                         ) {
                             inFlight.remove(intervalMinutes)
                         }
@@ -111,192 +109,126 @@ class XauCandleRepository(
             newTask
         }
 
-        if (shouldStart) {
-            task.start()
-        }
+        if (shouldStart) task.start()
 
         try {
             task.await()
-
         } catch (e: CancellationException) {
             throw e
-
         } catch (e: Exception) {
-
             val previous = cacheMutex.withLock {
                 cache[intervalMinutes]?.series
             }
-
-            if (previous != null) {
-                previous
-            } else {
-                throw e
-            }
+            if (previous != null) previous else throw e
         }
     }
 
-    private suspend fun fetchCandles(
-        intervalMinutes: Int
-    ): CandleSeries = withContext(Dispatchers.IO) {
-
-        val sourceInterval = when (intervalMinutes) {
-            240 -> "60m"
-            0 -> "1d"
-            else -> "${intervalMinutes}m"
+    private fun minimumRefreshIntervalMillis(intervalMinutes: Int): Long {
+        val durationMillis = (if (intervalMinutes == 0) 1440L else intervalMinutes.toLong()) *
+            60_000L
+        val safetyMargin = when (intervalMinutes) {
+            5, 15, 30 -> 15_000L
+            60, 240 -> 30_000L
+            else -> 45_000L
         }
+        return (durationMillis - safetyMargin).coerceAtLeast(15_000L)
+    }
 
-        val range = when (intervalMinutes) {
-            5, 15 -> "5d"
-            30, 60 -> "1mo"
-            240 -> "3mo"
-            else -> "1y"
-        }
+    private suspend fun fetchCandles(intervalMinutes: Int): CandleSeries =
+        withContext(Dispatchers.IO) {
+            val sourceInterval = when (intervalMinutes) {
+                5 -> "5min"
+                15 -> "15min"
+                30 -> "30min"
+                60 -> "1h"
+                240 -> "4h"
+                else -> "1day"
+            }
+            val outputSize = when (intervalMinutes) {
+                5, 15 -> 5000
+                30, 60 -> 2000
+                240 -> 1000
+                else -> 500
+            }
 
-        val request = Request.Builder()
-            .url(
-                "https://xaus.com/api/v1/chart" +
-                    "?symbol=xau" +
-                    "&range=$range" +
-                    "&interval=$sourceInterval"
-            )
-            .header("Accept", "application/json")
-            .header("User-Agent", "Mozilla/5.0")
-            .get()
-            .build()
+            val requestBuilder = Request.Builder()
+                .url("$WORKER_URL?interval=$sourceInterval&outputsize=$outputSize")
+                .header("Accept", "application/json")
+                .header("User-Agent", "GoldAnalyzer/1.0")
+                .get()
 
-        var lastError: IOException? = null
+            BuildConfig.GOLD_WORKER_CLIENT_TOKEN
+                .takeIf { it.isNotBlank() }
+                ?.let { requestBuilder.header("X-Client-Token", it) }
 
-        for (attempt in 0..1) {
+            val request = requestBuilder.build()
 
-            currentCoroutineContext().ensureActive()
+            requestQueueMutex.withLock {
+                currentCoroutineContext().ensureActive()
+                val waitMillis = REQUEST_SPACING_MILLIS -
+                    (System.currentTimeMillis() - lastRequestStartedAt)
+                if (lastRequestStartedAt > 0L && waitMillis > 0L) {
+                    delay(waitMillis)
+                }
+                currentCoroutineContext().ensureActive()
+                lastRequestStartedAt = System.currentTimeMillis()
 
-            try {
                 httpClient.newCall(request).execute().use { response ->
-
                     currentCoroutineContext().ensureActive()
-
                     if (!response.isSuccessful) {
-                        error("خطای دریافت کندل انس: ${response.code}")
+                        val detail = response.body?.string()?.take(300).orEmpty()
+                        error("خطای دریافت کندل انس از Twelve Data: HTTP ${response.code} ${detail}")
                     }
-
                     val body = response.body?.string()
-                        ?: error("پاسخی برای نمودار انس دریافت نشد")
-
-                    currentCoroutineContext().ensureActive()
-
-                    return@withContext parseCandles(
+                        ?: error("پاسخی برای کندل‌های انس دریافت نشد")
+                    val fetchedAt = response.header("Date")?.let(::parseHttpDateMillis)
+                        ?: System.currentTimeMillis()
+                    parseCandles(
                         body = body,
-                        intervalMinutes = intervalMinutes
+                        intervalMinutes = intervalMinutes,
+                        fetchedAtMillis = fetchedAt
                     )
                 }
-
-            } catch (e: CancellationException) {
-                throw e
-
-            } catch (e: IOException) {
-
-                currentCoroutineContext().ensureActive()
-                lastError = e
-
-                if (attempt == 0) {
-                    delay(500L)
-                }
             }
         }
-
-        throw (
-            lastError
-                ?: IOException("ارتباط با سرور انس برقرار نشد")
-            )
-    }
 
     private suspend fun parseCandles(
         body: String,
-        intervalMinutes: Int
+        intervalMinutes: Int,
+        fetchedAtMillis: Long
     ): CandleSeries {
-
         val root = JSONObject(body)
+        val dataObject = root.optJSONObject("data")
+        val values = root.optJSONArray("values")
+            ?: dataObject?.optJSONArray("values")
+            ?: root.optJSONArray("candles")
+            ?: error("فهرست کندل‌های Twelve Data در پاسخ وجود ندارد")
 
-        val sourceAsOfMillis = runCatching {
-            val asOf = root
-                .optJSONObject("data_state")
-                ?.optString("as_of")
-                ?.takeIf { it.isNotBlank() }
-                ?: return@runCatching null
-
-            Instant.parse(asOf).toEpochMilli()
-        }.getOrNull()
-
-        val points = root.optJSONArray("points")
-            ?: error("اطلاعات کندل انس در پاسخ وجود ندارد")
-
-        val durationMinutes = when (intervalMinutes) {
-            0 -> 1440
-            240 -> 60
-            else -> intervalMinutes
-        }
-
+        val durationMinutes = if (intervalMinutes == 0) 1440 else intervalMinutes
         val durationMillis = durationMinutes * 60_000L
+        val nowMillis = System.currentTimeMillis()
         val candles = mutableListOf<Candle>()
 
-        for (i in 0 until points.length()) {
+        for (i in 0 until values.length()) {
+            if (i % 100 == 0) currentCoroutineContext().ensureActive()
+            val item = values.optJSONObject(i) ?: continue
 
-            if (i % 100 == 0) {
-                currentCoroutineContext().ensureActive()
-            }
+            val dateTime = item.optString("datetime").takeIf { it.isNotBlank() }
+                ?: item.optString("date").takeIf { it.isNotBlank() }
+                ?: continue
+            val open = item.optString("open").toDoubleOrNull() ?: continue
+            val high = item.optString("high").toDoubleOrNull() ?: continue
+            val low = item.optString("low").toDoubleOrNull() ?: continue
+            val close = item.optString("close").toDoubleOrNull() ?: continue
+            val volume = item.optString("volume").toDoubleOrNull() ?: 0.0
 
-            val item = points.optJSONObject(i) ?: continue
+            val openTime = parseOpenTime(dateTime, intervalMinutes) ?: continue
+            if (openTime <= 0L || openTime > Long.MAX_VALUE - durationMillis) continue
 
-            val timestamp = item.optLong("t", 0L)
-            val open = item.optDouble("o", Double.NaN)
-            val high = item.optDouble("h", Double.NaN)
-            val low = item.optDouble("l", Double.NaN)
-            val close = item.optDouble("c", Double.NaN)
-            val volume = item.optDouble("v", 0.0)
-
-            if (
-                timestamp <= 0L ||
-                !open.isFinite() ||
-                !high.isFinite() ||
-                !low.isFinite() ||
-                !close.isFinite() ||
-                !volume.isFinite() ||
-                open <= 0.0 ||
-                high <= 0.0 ||
-                low <= 0.0 ||
-                close <= 0.0 ||
-                volume < 0.0 ||
-                high < low ||
-                high < maxOf(open, close) ||
-                low > minOf(open, close)
-            ) {
-                continue
-            }
-
-            val openTime = if (timestamp < 10_000_000_000L) {
-                if (timestamp > Long.MAX_VALUE / 1000L) {
-                    continue
-                }
-                timestamp * 1000L
-            } else {
-                timestamp
-            }
-
-            if (
-                openTime <= 0L ||
-                openTime > Long.MAX_VALUE - durationMillis
-            ) {
-                continue
-            }
-
-            // زمان شروع کندل باید روی مرز زمانی تایم‌فریم باشد.
-            // نقاط لحظه‌ای با زمان نامنظم وارد تحلیل نمی‌شوند.
             if (
                 intervalMinutes != 0 &&
                 openTime % durationMillis != 0L
-            ) {
-                continue
-            }
+            ) continue
 
             val candle = Candle(
                 openTime = openTime,
@@ -308,103 +240,103 @@ class XauCandleRepository(
                 closeTime = openTime + durationMillis - 1L
             )
 
-            if (isValidCandle(candle)) {
+            if (
+                isValidCandle(candle) &&
+                candle.closeTime <= nowMillis
+            ) {
                 candles.add(candle)
             }
         }
 
         currentCoroutineContext().ensureActive()
-
-        val sorted = candles
-            .distinctBy { it.openTime }
-            .sortedBy { it.openTime }
-
+        val sorted = candles.distinctBy { it.openTime }.sortedBy { it.openTime }
         if (sorted.isEmpty()) {
-            error("هیچ کندل معتبری برای انس دریافت نشد")
+            error("هیچ کندل کامل و معتبری از Twelve Data دریافت نشد")
         }
 
-        val result = if (intervalMinutes == 240) {
-
-            sorted
-                .groupBy { it.openTime / 14_400_000L }
-                .values
-                .mapNotNull { group ->
-
-                    val ordered = group.sortedBy { it.openTime }
-
-                    if (ordered.size != 4) {
-                        return@mapNotNull null
-                    }
-
-                    val first = ordered.first()
-                    val last = ordered.last()
-
-                    val isComplete = ordered.zipWithNext()
-                        .all { (a, b) ->
-                            b.openTime - a.openTime == 3_600_000L
-                        }
-
-                    if (!isComplete) {
-                        return@mapNotNull null
-                    }
-
-                    val bucketStart =
-                        (first.openTime / 14_400_000L) *
-                            14_400_000L
-
-                    val aggregated = Candle(
-                        openTime = bucketStart,
-                        open = first.open,
-                        high = ordered.maxOf { it.high },
-                        low = ordered.minOf { it.low },
-                        close = last.close,
-                        volume = ordered.sumOf { it.volume },
-                        closeTime = bucketStart +
-                            14_400_000L - 1L
-                    )
-
-                    aggregated.takeIf { isValidCandle(it) }
-                }
-
-        } else {
-            sorted
-        }
-
-        currentCoroutineContext().ensureActive()
-
-        if (result.isEmpty()) {
-            error("کندل کامل برای تایم‌فریم انتخاب‌شده دریافت نشد")
-        }
+        val sourceAsOfMillis = readSourceTimestamp(root)
+            ?: fetchedAtMillis.takeIf { it > 0L }
+            ?: nowMillis
 
         return CandleSeries(
             symbol = "XAUUSD",
-            interval = if (intervalMinutes == 0) {
-                "1d"
-            } else {
-                "${intervalMinutes}m"
+            interval = if (intervalMinutes == 0) "1day" else when (intervalMinutes) {
+                60 -> "1h"
+                240 -> "4h"
+                else -> "${intervalMinutes}min"
             },
-            candles = result,
+            candles = sorted,
             sourceAsOfMillis = sourceAsOfMillis
         )
     }
+
+    private fun parseOpenTime(value: String, intervalMinutes: Int): Long? {
+        return try {
+            if (intervalMinutes == 0) {
+                LocalDate.parse(value.take(10))
+                    .minusDays(1)
+                    .atTime(20, 0)
+                    .toInstant(ZoneOffset.UTC)
+                    .toEpochMilli()
+            } else {
+                val normalized = value.replace('T', ' ')
+                LocalDateTime.parse(normalized, INTRADAY_FORMATTER)
+                    .toInstant(ZoneOffset.UTC)
+                    .toEpochMilli()
+            }
+        } catch (_: DateTimeParseException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readSourceTimestamp(root: JSONObject): Long? {
+        val candidates = listOf(
+            root.opt("sourceAsOfMillis"),
+            root.opt("source_as_of"),
+            root.opt("asOf"),
+            root.opt("as_of"),
+            root.optJSONObject("meta")?.opt("asOf"),
+            root.optJSONObject("meta")?.opt("as_of")
+        )
+
+        for (candidate in candidates) {
+            when (candidate) {
+                is Number -> {
+                    val value = candidate.toLong()
+                    if (value > 0L) return if (value < 10_000_000_000L) value * 1000L else value
+                }
+                is String -> {
+                    val value = candidate.trim()
+                    if (value.isEmpty() || value == "null") continue
+                    value.toLongOrNull()?.let {
+                        if (it > 0L) return if (it < 10_000_000_000L) it * 1000L else it
+                    }
+                    runCatching { Instant.parse(value).toEpochMilli() }
+                        .getOrNull()
+                        ?.takeIf { it > 0L }
+                        ?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseHttpDateMillis(value: String): Long? =
+        runCatching {
+            java.time.ZonedDateTime.parse(value, RFC_1123_DATE_TIME)
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull()
 
     override suspend fun getDailyCandles(
         count: Int,
         forceRefresh: Boolean
     ): CandleSeries {
-
-        require(count > 0) {
-            "تعداد کندل باید بیشتر از صفر باشد"
-        }
-
-        val dailySeries = getCandles(
-            intervalMinutes = 0,
-            forceRefresh = forceRefresh
-        )
-
-        return dailySeries.copy(
-            candles = dailySeries.candles.takeLast(count)
-        )
+        require(count > 0) { "تعداد کندل باید بیشتر از صفر باشد" }
+        val dailySeries = getCandles(intervalMinutes = 0, forceRefresh = forceRefresh)
+        return dailySeries.copy(candles = dailySeries.candles.takeLast(count))
     }
 
     private fun isValidCandle(candle: Candle): Boolean {
