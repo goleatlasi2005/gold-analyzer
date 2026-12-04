@@ -96,7 +96,9 @@ class XauCandleRepository(
                     )
                     // A database-restored entry uses savedAt=0 to force a
                     // fresh provider check, but its candles can be shown now.
-                    CacheEntry(storedSeries, 0L).also {
+                    val lastFetchTime = database.readLastFetchTime(intervalMinutes)
+                        ?: (storedCandles.maxOfOrNull { it.closeTime }?.plus(1L) ?: 0L)
+                    CacheEntry(storedSeries, lastFetchTime).also {
                         cache[intervalMinutes] = it
                     }
                 }
@@ -123,11 +125,13 @@ class XauCandleRepository(
                         previousSeries?.candles.orEmpty() + fetched.candles
                     ).distinctBy { it.openTime }.sortedBy { it.openTime }
                     database.saveCandles(intervalMinutes, mergedCandles)
+                    val fetchedAt = System.currentTimeMillis()
+                    database.saveLastFetchTime(intervalMinutes, fetchedAt)
                     val result = fetched.copy(candles = mergedCandles)
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
                             series = result,
-                            savedAt = System.currentTimeMillis()
+                            savedAt = fetchedAt
                         )
                     }
                     result
@@ -147,9 +151,17 @@ class XauCandleRepository(
             shouldStart = true
             taskToStart = newTask
 
-            // Return persisted candles immediately on cold start while the
-            // incremental Twelve Data refresh continues in the background.
-            if (!forceRefresh && cached != null && cached.savedAt == 0L) {
+            // Persisted candles are returned immediately. A background
+            // refresh is started only when the persisted per-timeframe fetch
+            // timestamp has reached its next refresh boundary.
+            if (
+                !forceRefresh &&
+                cached != null &&
+                cached.savedAt > 0L &&
+                now - cached.savedAt < minimumRefreshInterval
+            ) {
+                inFlight.remove(intervalMinutes)
+                newTask.cancel()
                 CompletableDeferred(cached.series)
             } else {
                 newTask
