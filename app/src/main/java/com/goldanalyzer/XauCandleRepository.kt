@@ -1,5 +1,6 @@
 package com.goldanalyzer
 
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
+    context: Context,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -59,6 +61,7 @@ class XauCandleRepository(
         val savedAt: Long
     )
 
+    private val database = XauCandleDatabase(context.applicationContext)
     private val cacheMutex = Mutex()
     private val requestQueueMutex = Mutex()
     private var lastRequestStartedAt = 0L
@@ -79,10 +82,26 @@ class XauCandleRepository(
         var shouldStart = false
 
         val task = cacheMutex.withLock {
-            val cached = cache[intervalMinutes]
+            val cached = cache[intervalMinutes] ?: run {
+                val storedCandles = database.readCandles(intervalMinutes)
+                if (storedCandles.isEmpty()) {
+                    null
+                } else {
+                    val storedSeries = CandleSeries(
+                        symbol = "XAUUSD",
+                        interval = intervalLabel(intervalMinutes),
+                        candles = storedCandles,
+                        sourceAsOfMillis = null
+                    )
+                    CacheEntry(storedSeries, 0L).also {
+                        cache[intervalMinutes] = it
+                    }
+                }
+            }
             if (
                 !forceRefresh &&
                 cached != null &&
+                cached.savedAt > 0L &&
                 now - cached.savedAt < minimumRefreshInterval
             ) {
                 return@withLock CompletableDeferred(cached.series)
@@ -93,7 +112,15 @@ class XauCandleRepository(
 
             val newTask = requestScope.async(start = CoroutineStart.LAZY) {
                 try {
-                    val result = fetchCandles(intervalMinutes)
+                    val previousSeries = cacheMutex.withLock {
+                        cache[intervalMinutes]?.series
+                    }
+                    val fetched = fetchCandles(intervalMinutes, previousSeries)
+                    val mergedCandles = (
+                        previousSeries?.candles.orEmpty() + fetched.candles
+                    ).distinctBy { it.openTime }.sortedBy { it.openTime }
+                    database.saveCandles(intervalMinutes, mergedCandles)
+                    val result = fetched.copy(candles = mergedCandles)
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
                             series = result,
@@ -143,8 +170,17 @@ class XauCandleRepository(
         return durationMillis + refreshDelay
     }
 
-    private suspend fun fetchCandles(intervalMinutes: Int): CandleSeries =
-        withContext(Dispatchers.IO) {
+    private fun intervalLabel(intervalMinutes: Int): String = when (intervalMinutes) {
+        0 -> "1day"
+        60 -> "1h"
+        240 -> "4h"
+        else -> "${intervalMinutes}min"
+    }
+
+    private suspend fun fetchCandles(
+        intervalMinutes: Int,
+        previousSeries: CandleSeries?
+    ): CandleSeries = withContext(Dispatchers.IO) {
             val sourceInterval = when (intervalMinutes) {
                 5 -> "5min"
                 15 -> "15min"
@@ -160,8 +196,47 @@ class XauCandleRepository(
                 else -> 500
             }
 
+            val durationMillis = (if (intervalMinutes == 0) 1440L else intervalMinutes.toLong()) *
+                60_000L
+            val latestSaved = previousSeries?.candles?.maxByOrNull { it.openTime }
+            val estimatedMissingBars = latestSaved?.let {
+                ((System.currentTimeMillis() - it.closeTime).coerceAtLeast(0L) / durationMillis)
+            } ?: Long.MAX_VALUE
+
+            // If the app was offline long enough to exceed the provider's
+            // 5000-record window, reload the latest full window to restore
+            // enough recent history for analysis.
+            val useIncremental = latestSaved != null && estimatedMissingBars < 4500L
+            val startDate = if (useIncremental) {
+                if (intervalMinutes == 0) {
+                    Instant.ofEpochMilli(latestSaved!!.openTime)
+                        .atZone(ZoneOffset.UTC)
+                        .toLocalDate()
+                        .plusDays(1)
+                        .format(DateTimeFormatter.ISO_LOCAL_DATE)
+                } else {
+                    INTRADAY_FORMATTER.format(
+                        Instant.ofEpochMilli(latestSaved!!.openTime)
+                            .atZone(ZoneOffset.UTC)
+                            .toLocalDateTime()
+                    )
+                }
+            } else null
+
+            val requestUrl = buildString {
+                append("$WORKER_URL?interval=$sourceInterval")
+                if (startDate != null) {
+                    append("&start_date=")
+                    append(java.net.URLEncoder.encode(startDate, "UTF-8"))
+                    append("&order=asc")
+                } else {
+                    append("&outputsize=$outputSize")
+                    append("&order=desc")
+                }
+            }
+
             val requestBuilder = Request.Builder()
-                .url("$WORKER_URL?interval=$sourceInterval&outputsize=$outputSize")
+                .url(requestUrl)
                 .header("Accept", "application/json")
                 .header("User-Agent", "GoldAnalyzer/1.0")
                 .header("Cache-Control", "no-cache")
