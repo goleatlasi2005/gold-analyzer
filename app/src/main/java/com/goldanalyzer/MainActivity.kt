@@ -56,6 +56,8 @@ GoldAnalyzerApp()
 
 @Composable
 fun GoldAnalyzerApp() {
+val appContext = LocalContext.current.applicationContext
+
 var selectedMarket by remember {
 mutableStateOf("طلای ۱۸ عیار")
 }
@@ -184,7 +186,7 @@ val ayiarRepository = remember { AyiarRepository() }
 val ayiarMarketRepository = remember {
     AyiarMarketCandleRepository(ayiarRepository)
 }
-val xauCandleRepository = remember { XauCandleRepository() }
+val xauCandleRepository = remember { XauCandleRepository(appContext) }
 val mesghalRepository = remember { MesghalRepository() }
 val refreshMutex = remember { Mutex() }  
 val combinedRefreshMutex = remember { Mutex() } 
