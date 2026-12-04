@@ -2194,6 +2194,35 @@ private fun CombinedPeriodContent(
                         color = Red,
                         fontSize = 12.sp
                     )
+
+                    if (timeframeSignal.type != SignalType.HOLD) {
+                        Text(
+                            "سطوح مدیریت ریسک سیگنال منقضی‌شده:",
+                            color = DarkGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "حد ضرر (SL): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.stopLoss)}",
+                            color = Red,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            "حد سود اول (TP1): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.takeProfit1)}",
+                            color = Green,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            "حد سود دوم (TP2): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.takeProfit2)}",
+                            color = Green,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            "حد سود سوم (TP3): ${String.format(Locale.US, "%,.2f USD", timeframeSignal.takeProfit3)}",
+                            color = Green,
+                            fontSize = 12.sp
+                        )
+                    }
                 } else {
                     val direction = when (timeframeSignal.type) {
                         SignalType.BUY -> "خرید"
