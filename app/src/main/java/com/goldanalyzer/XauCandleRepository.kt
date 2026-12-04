@@ -155,6 +155,7 @@ class XauCandleRepository(
                 .url("$WORKER_URL?interval=$sourceInterval&outputsize=$outputSize")
                 .header("Accept", "application/json")
                 .header("User-Agent", "GoldAnalyzer/1.0")
+                .header("Cache-Control", "no-cache")
                 .get()
 
             BuildConfig.GOLD_WORKER_CLIENT_TOKEN
@@ -254,9 +255,9 @@ class XauCandleRepository(
             error("هیچ کندل کامل و معتبری از Twelve Data دریافت نشد")
         }
 
-        val sourceAsOfMillis = readSourceTimestamp(root)
-            ?: fetchedAtMillis.takeIf { it > 0L }
-            ?: nowMillis
+        // Freshness here means the Worker response time, not the timestamp
+        // of the latest market candle (which naturally pauses when the market closes).
+        val sourceAsOfMillis = fetchedAtMillis.takeIf { it > 0L } ?: nowMillis
 
         return CandleSeries(
             symbol = "XAUUSD",
