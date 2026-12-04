@@ -63,7 +63,8 @@ object SignalFreshness {
         livePrice: Double?,
         observedAtMillis: Long?,
         quoteFresh: Boolean,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        maxQuoteAgeMillis: Long = MAX_QUOTE_AGE_MILLIS
     ): String? {
 
         if (signal.type == SignalType.HOLD) {
@@ -92,7 +93,7 @@ object SignalFreshness {
         if (
             observedAt <= 0L ||
             observedAt > nowMillis ||
-            nowMillis - observedAt > MAX_QUOTE_AGE_MILLIS
+            nowMillis - observedAt > maxQuoteAgeMillis
         ) {
             return "قیمت دریافتی قدیمی است؛ برای اعتبارسنجی سیگنال باید قیمت تازه دریافت شود."
         }
