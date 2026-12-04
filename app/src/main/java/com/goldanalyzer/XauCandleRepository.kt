@@ -191,12 +191,12 @@ class XauCandleRepository(
                     }
                     val body = response.body?.string()
                         ?: error("پاسخی برای کندل‌های انس دریافت نشد")
-                    val fetchedAt = response.header("Date")?.let(::parseHttpDateMillis)
-                        ?: System.currentTimeMillis()
+                    // زمان واقعی دریافت پاسخ روی دستگاه؛ هدر Date سرور ممکن است قدیمی یا نامعتبر باشد.
+                    val receivedAt = System.currentTimeMillis()
                     parseCandles(
                         body = body,
                         intervalMinutes = intervalMinutes,
-                        fetchedAtMillis = fetchedAt
+                        fetchedAtMillis = receivedAt
                     )
                 }
             }
