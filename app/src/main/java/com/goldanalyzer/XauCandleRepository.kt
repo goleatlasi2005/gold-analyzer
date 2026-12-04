@@ -151,21 +151,9 @@ class XauCandleRepository(
             shouldStart = true
             taskToStart = newTask
 
-            // Persisted candles are returned immediately. A background
-            // refresh is started only when the persisted per-timeframe fetch
-            // timestamp has reached its next refresh boundary.
-            if (
-                !forceRefresh &&
-                cached != null &&
-                cached.savedAt > 0L &&
-                now - cached.savedAt < minimumRefreshInterval
-            ) {
-                inFlight.remove(intervalMinutes)
-                newTask.cancel()
-                CompletableDeferred(cached.series)
-            } else {
-                newTask
-            }
+            // Fresh persisted entries have already returned above. Only
+            // stale entries reach this point and start a provider request.
+            newTask
         }
 
         if (shouldStart) taskToStart?.start()
