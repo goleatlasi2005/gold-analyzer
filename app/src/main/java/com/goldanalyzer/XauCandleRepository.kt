@@ -226,8 +226,13 @@ class XauCandleRepository(
             val openTime = parseOpenTime(dateTime, intervalMinutes) ?: continue
             if (openTime <= 0L || openTime > Long.MAX_VALUE - durationMillis) continue
 
+            // Twelve Data's native XAU/USD 4h candles do not use one
+            // fixed UTC grid year-round. Their start times shift seasonally,
+            // so validate their OHLC/time range but do not reject them by
+            // modulo against a fixed 00/04/08/12/16/20 UTC boundary.
             if (
                 intervalMinutes != 0 &&
+                intervalMinutes != 240 &&
                 openTime % durationMillis != 0L
             ) continue
 
