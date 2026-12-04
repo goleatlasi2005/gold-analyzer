@@ -271,7 +271,7 @@ suspend fun loadXauChart() {
     try {
         val newCandles = xauCandleRepository.getCandles(
             intervalMinutes = intervalMinutes,
-            forceRefresh = true
+            forceRefresh = false
         )
 
         if (newCandles.candles.isEmpty()) {
@@ -361,7 +361,7 @@ suspend fun refreshXauShortTermCombined() {
             xauShortTermCombined =
                 CombinedSignalCoordinator.loadShortTerm(
                     repository = xauCandleRepository,
-forceRefresh = true
+                    forceRefresh = false
                 )
         } catch (e: CancellationException) {
             throw e
@@ -401,9 +401,9 @@ suspend fun refreshXauMediumTermCombined() {
         try {
             xauMediumTermCombined =
                 CombinedSignalCoordinator.loadMediumTerm(
-    repository = xauCandleRepository,
-    forceRefresh = true
-)
+                    repository = xauCandleRepository,
+                    forceRefresh = false
+                )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -433,7 +433,7 @@ suspend fun refreshXauSnapshot() {
                 repository = xauCandleRepository,
                 selectedIntervalMinutes = intervalMinutes,
                 nowMillis = System.currentTimeMillis(),
-                forceRefresh = true
+                forceRefresh = false
             )
 
             // نمودار و تحلیل اختصاصی
