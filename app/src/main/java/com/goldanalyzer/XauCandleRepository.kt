@@ -46,9 +46,12 @@ class XauCandleRepository(
         private const val REQUEST_SPACING_MILLIS = 8_500L
         private val INTRADAY_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
-        private val TEHRAN_ZONE = ZoneId.of("Asia/Tehran")
-        private val DAILY_MARKET_CLOSE = LocalTime.of(22, 55)
-        private val DAILY_MARKET_OPEN = LocalTime.of(1, 0)
+        // MT5's observed session schedule follows New York DST:
+        // 14:25–16:30 New York = 21:55–00:00 Tehran in summer,
+        // and 22:55–01:00 Tehran in winter.
+        private val MARKET_SESSION_ZONE = ZoneId.of("America/New_York")
+        private val DAILY_SESSION_START = LocalTime.of(14, 25)
+        private val DAILY_SESSION_END = LocalTime.of(16, 30)
     }
 
     private data class CacheEntry(
@@ -360,10 +363,11 @@ class XauCandleRepository(
     /**
      * Removes candles that belong to known XAU market closures.
      *
-     * Twelve Data intraday datetimes are parsed as UTC above. Session rules
-     * are evaluated in the user's observed Tehran clock:
-     * - Daily pause: 22:55 to 01:00
-     * - Weekly pause: Friday 22:55 to Monday 01:00
+     * Twelve Data intraday datetimes are parsed as UTC above. The observed
+     * MT5 pause follows New York daylight-saving time:
+     * - Daily: 14:25–16:30 New York (21:55–00:00 Tehran in summer;
+     *   22:55–01:00 Tehran in winter).
+     * - Weekly: Friday 14:25 New York to Sunday 16:30 New York.
      *
      * Short intraday candles are excluded whenever any part overlaps a
      * closed session, preventing partially synthetic OHLC from entering
@@ -389,8 +393,8 @@ class XauCandleRepository(
                 labelDate.dayOfWeek != DayOfWeek.SUNDAY
         }
 
-        val barStart = Instant.ofEpochMilli(openTime).atZone(TEHRAN_ZONE)
-        val barEnd = Instant.ofEpochMilli(closeTime + 1L).atZone(TEHRAN_ZONE)
+        val barStart = Instant.ofEpochMilli(openTime).atZone(MARKET_SESSION_ZONE)
+        val barEnd = Instant.ofEpochMilli(closeTime + 1L).atZone(MARKET_SESSION_ZONE)
         val isFourHour = intervalMinutes == 240
 
         var date = barStart.toLocalDate().minusDays(7)
@@ -400,12 +404,12 @@ class XauCandleRepository(
             if (date.dayOfWeek == DayOfWeek.FRIDAY) {
                 val weeklyClose = LocalDateTime.of(
                     date,
-                    DAILY_MARKET_CLOSE
-                ).atZone(TEHRAN_ZONE).toInstant()
+                    DAILY_SESSION_START
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
                 val weeklyOpen = LocalDateTime.of(
-                    date.plusDays(3),
-                    DAILY_MARKET_OPEN
-                ).atZone(TEHRAN_ZONE).toInstant()
+                    date.plusDays(2),
+                    DAILY_SESSION_END
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
 
                 if (isFourHour) {
                     val whollyInsideWeeklyClosure =
@@ -423,12 +427,12 @@ class XauCandleRepository(
             if (!isFourHour) {
                 val dailyPauseStart = LocalDateTime.of(
                     date,
-                    DAILY_MARKET_CLOSE
-                ).atZone(TEHRAN_ZONE).toInstant()
+                    DAILY_SESSION_START
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
                 val dailyPauseEnd = LocalDateTime.of(
-                    date.plusDays(1),
-                    DAILY_MARKET_OPEN
-                ).atZone(TEHRAN_ZONE).toInstant()
+                    date,
+                    DAILY_SESSION_END
+                ).atZone(MARKET_SESSION_ZONE).toInstant()
 
                 val overlapsDailyPause =
                     barStart.toInstant().isBefore(dailyPauseEnd) &&
