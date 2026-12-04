@@ -81,7 +81,6 @@ object TimeframeAnalysisStore {
             // Reuse the previous indicator/signal calculation when the
             // completed candle set and timeframe configuration are unchanged.
             // Only refresh the series metadata and calculation timestamp.
-            val cached = cache[key]
             if (
                 cached != null &&
                 cached.completedCandles == completedCandles &&
