@@ -80,6 +80,7 @@ class XauCandleRepository(
         val now = System.currentTimeMillis()
         val minimumRefreshInterval = minimumRefreshIntervalMillis(intervalMinutes)
         var shouldStart = false
+        var taskToStart: Deferred<CandleSeries>? = null
 
         val task = cacheMutex.withLock {
             val cached = cache[intervalMinutes] ?: run {
@@ -93,6 +94,8 @@ class XauCandleRepository(
                         candles = storedCandles,
                         sourceAsOfMillis = null
                     )
+                    // A database-restored entry uses savedAt=0 to force a
+                    // fresh provider check, but its candles can be shown now.
                     CacheEntry(storedSeries, 0L).also {
                         cache[intervalMinutes] = it
                     }
@@ -142,10 +145,18 @@ class XauCandleRepository(
 
             inFlight[intervalMinutes] = newTask
             shouldStart = true
-            newTask
+            taskToStart = newTask
+
+            // Return persisted candles immediately on cold start while the
+            // incremental Twelve Data refresh continues in the background.
+            if (!forceRefresh && cached != null && cached.savedAt == 0L) {
+                CompletableDeferred(cached.series)
+            } else {
+                newTask
+            }
         }
 
-        if (shouldStart) task.start()
+        if (shouldStart) taskToStart?.start()
 
         try {
             task.await()
