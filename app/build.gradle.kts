@@ -1,12 +1,13 @@
-val goldWorkerClientToken = providers.gradleProperty("GOLD_WORKER_CLIENT_TOKEN")
-    .orElse(providers.environmentVariable("GOLD_WORKER_CLIENT_TOKEN"))
-    .orElse("")
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val goldWorkerClientToken = providers.gradleProperty("GOLD_WORKER_CLIENT_TOKEN")
+    .orElse(providers.environmentVariable("GOLD_WORKER_CLIENT_TOKEN"))
+    .orElse("")
+
 
 android {
     namespace = "com.goldanalyzer"
