@@ -346,6 +346,9 @@ object CombinedSignalCoordinator {
                     .lastOrNull()
                     ?.closeTime,
                 signal = analysis.signal,
+                lastCandleClose = analysis.completedCandles
+                    .lastOrNull()
+                    ?.close,
                 errorMessage = if (analysis.signal == null) {
                     "داده کامل برای محاسبه سیگنال کافی نیست."
                 } else {
