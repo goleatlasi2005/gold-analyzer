@@ -135,12 +135,12 @@ class XauCandleRepository(
     private fun minimumRefreshIntervalMillis(intervalMinutes: Int): Long {
         val durationMillis = (if (intervalMinutes == 0) 1440L else intervalMinutes.toLong()) *
             60_000L
-        val safetyMargin = when (intervalMinutes) {
-            5, 15, 30 -> 15_000L
-            60, 240 -> 30_000L
-            else -> 45_000L
+        val refreshDelay = when (intervalMinutes) {
+            5, 15, 30 -> 5_000L
+            60, 240 -> 10_000L
+            else -> 20_000L
         }
-        return (durationMillis - safetyMargin).coerceAtLeast(15_000L)
+        return durationMillis + refreshDelay
     }
 
     private suspend fun fetchCandles(intervalMinutes: Int): CandleSeries =
