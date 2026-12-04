@@ -21,6 +21,9 @@ import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.DayOfWeek
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -43,6 +46,9 @@ class XauCandleRepository(
         private const val REQUEST_SPACING_MILLIS = 8_500L
         private val INTRADAY_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+        private val TEHRAN_ZONE = ZoneId.of("Asia/Tehran")
+        private val DAILY_MARKET_CLOSE = LocalTime.of(22, 55)
+        private val DAILY_MARKET_OPEN = LocalTime.of(1, 0)
     }
 
     private data class CacheEntry(
@@ -248,7 +254,13 @@ class XauCandleRepository(
 
             if (
                 isValidCandle(candle) &&
-                candle.closeTime <= nowMillis
+                candle.closeTime <= nowMillis &&
+                isTradingSessionCandle(
+                    dateTime = dateTime,
+                    intervalMinutes = intervalMinutes,
+                    openTime = candle.openTime,
+                    closeTime = candle.closeTime
+                )
             ) {
                 candles.add(candle)
             }
@@ -343,6 +355,91 @@ class XauCandleRepository(
         require(count > 0) { "تعداد کندل باید بیشتر از صفر باشد" }
         val dailySeries = getCandles(intervalMinutes = 0, forceRefresh = forceRefresh)
         return dailySeries.copy(candles = dailySeries.candles.takeLast(count))
+    }
+
+    /**
+     * Removes candles that belong to known XAU market closures.
+     *
+     * Twelve Data intraday datetimes are parsed as UTC above. Session rules
+     * are evaluated in the user's observed Tehran clock:
+     * - Daily pause: 22:55 to 01:00
+     * - Weekly pause: Friday 22:55 to Monday 01:00
+     *
+     * Short intraday candles are excluded whenever any part overlaps a
+     * closed session, preventing partially synthetic OHLC from entering
+     * indicators. A 4h candle is excluded only when it is wholly inside
+     * the weekly closure; boundary candles are retained because they also
+     * contain a substantial active-market segment. Daily bars use their
+     * Twelve Data date label (the date on which the daily bar closes), so
+     * Saturday and Sunday labels are weekend-only partial bars and are
+     * excluded. Daily bars are not filtered by the short daily pause.
+     */
+    private fun isTradingSessionCandle(
+        dateTime: String,
+        intervalMinutes: Int,
+        openTime: Long,
+        closeTime: Long
+    ): Boolean {
+        if (intervalMinutes == 0) {
+            val labelDate = runCatching {
+                LocalDate.parse(dateTime.take(10))
+            }.getOrNull() ?: return false
+
+            return labelDate.dayOfWeek != DayOfWeek.SATURDAY &&
+                labelDate.dayOfWeek != DayOfWeek.SUNDAY
+        }
+
+        val barStart = Instant.ofEpochMilli(openTime).atZone(TEHRAN_ZONE)
+        val barEnd = Instant.ofEpochMilli(closeTime + 1L).atZone(TEHRAN_ZONE)
+        val isFourHour = intervalMinutes == 240
+
+        var date = barStart.toLocalDate().minusDays(7)
+        val lastDate = barEnd.toLocalDate().plusDays(1)
+
+        while (!date.isAfter(lastDate)) {
+            if (date.dayOfWeek == DayOfWeek.FRIDAY) {
+                val weeklyClose = LocalDateTime.of(
+                    date,
+                    DAILY_MARKET_CLOSE
+                ).atZone(TEHRAN_ZONE).toInstant()
+                val weeklyOpen = LocalDateTime.of(
+                    date.plusDays(3),
+                    DAILY_MARKET_OPEN
+                ).atZone(TEHRAN_ZONE).toInstant()
+
+                if (isFourHour) {
+                    val whollyInsideWeeklyClosure =
+                        !barStart.toInstant().isBefore(weeklyClose) &&
+                            !barEnd.toInstant().isAfter(weeklyOpen)
+                    if (whollyInsideWeeklyClosure) return false
+                } else {
+                    val overlapsWeeklyClosure =
+                        barStart.toInstant().isBefore(weeklyOpen) &&
+                            barEnd.toInstant().isAfter(weeklyClose)
+                    if (overlapsWeeklyClosure) return false
+                }
+            }
+
+            if (!isFourHour) {
+                val dailyPauseStart = LocalDateTime.of(
+                    date,
+                    DAILY_MARKET_CLOSE
+                ).atZone(TEHRAN_ZONE).toInstant()
+                val dailyPauseEnd = LocalDateTime.of(
+                    date.plusDays(1),
+                    DAILY_MARKET_OPEN
+                ).atZone(TEHRAN_ZONE).toInstant()
+
+                val overlapsDailyPause =
+                    barStart.toInstant().isBefore(dailyPauseEnd) &&
+                        barEnd.toInstant().isAfter(dailyPauseStart)
+                if (overlapsDailyPause) return false
+            }
+
+            date = date.plusDays(1)
+        }
+
+        return true
     }
 
     private fun isValidCandle(candle: Candle): Boolean {
