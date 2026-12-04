@@ -1595,9 +1595,9 @@ entryPriceNote = ayiarSignalPricing?.sourceNote
                                     candleTime = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.closeTime,
                                     sourceAsOfMillis = activeXauTimeframeAnalysis.series.sourceAsOfMillis,
 priceInUsd = true,
-livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
-quoteObservedAtMillis = xauQuoteObservedAtMillis,
-quoteFresh = xauQuoteFresh,
+livePrice = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.close,
+quoteObservedAtMillis = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.closeTime,
+quoteFresh = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.close != null,
                                     candleFreshnessIntervalMinutes = intervalMinutes,
                                     signalLifecycleKey = "individual-${intervalMinutes}"
                                 )
@@ -2165,9 +2165,9 @@ private fun CombinedPeriodContent(
                         sourceAsOfMillis = timeframe.sourceAsOfMillis,
                         intervalMinutes = timeframeInterval,
                         lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
-                        livePrice = livePrice,
-                        quoteObservedAtMillis = quoteObservedAtMillis,
-                        quoteFresh = quoteFresh,
+                        livePrice = timeframe.lastCandleClose,
+                        quoteObservedAtMillis = timeframe.lastCandleTime,
+                        quoteFresh = timeframe.lastCandleClose != null,
                         validateLivePrice = validateLivePrice
                     )
                 } else if (validateLivePrice) {
@@ -2289,9 +2289,9 @@ private fun CombinedPeriodContent(
             oneWayMarket = oneWayMarket,
             priceInUsd = priceInUsd,
             showRiskLevels = false,
-            livePrice = livePrice,
-            quoteObservedAtMillis = quoteObservedAtMillis,
-            quoteFresh = quoteFresh,
+            livePrice = primary?.lastCandleClose,
+            quoteObservedAtMillis = primary?.lastCandleTime,
+            quoteFresh = primary?.lastCandleClose != null,
             validateLivePrice = validateLivePrice,
             candleFreshnessIntervalMinutes = if (validateCandleFreshness) {
                 timeframeIntervalMinutes(primaryTimeframeLabel)
@@ -2789,7 +2789,10 @@ private fun rememberXauSignalInactiveReason(
             signal = signal,
             livePrice = livePrice,
             observedAtMillis = quoteObservedAtMillis,
-            quoteFresh = quoteFresh
+            quoteFresh = quoteFresh,
+            maxQuoteAgeMillis = (
+                (intervalMinutes?.takeIf { it > 0 }?.toLong() ?: 1440L) * 60_000L
+            ) + xauCandleGraceMillis(intervalMinutes ?: 0)
         )
     } else {
         null
