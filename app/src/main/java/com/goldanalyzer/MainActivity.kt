@@ -2836,16 +2836,16 @@ private fun xauCandleInactiveReason(
 ): String? {
 
     val sourceTime = sourceAsOfMillis
-        ?: return "زمان به‌روزرسانی منبع XAU S دریافت نشده است؛ سیگنال تا دریافت زمان معتبر غیرفعال است."
+        ?: return "زمان به‌روزرسانی پاسخ Twelve Data دریافت نشده است؛ سیگنال تا دریافت زمان معتبر غیرفعال است."
 
     if (sourceTime <= 0L || sourceTime > nowMillis) {
-        return "زمان پاسخ منبع XAU S معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
+        return "زمان پاسخ Twelve Data معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
     }
 
     val sourceAgeMillis = nowMillis - sourceTime
 
     if (sourceAgeMillis > 120_000L) {
-        return "داده منبع XAU S بیش از دو دقیقه از ساعت گوشی عقب است؛ سیگنال تا دریافت داده تازه غیرفعال است."
+        return "پاسخ Twelve Data بیش از دو دقیقه قدیمی است؛ سیگنال تا دریافت پاسخ تازه غیرفعال است."
     }
 
     val lastCloseTime = candleTime
@@ -3345,12 +3345,12 @@ private fun XauAnalysisPriceDrawer(
             ) {
                 Column {
                     Text(
-                        "منبع قیمت تحلیل: XAU S",
+                        "قیمت کمکی بازار: XAUS",
                         color = TextDark,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "مرجع قیمت زنده برای اعتبارسنجی سیگنال‌های انس",
+                        "نمایش اطلاعاتی؛ در محاسبه یا اعتبارسنجی سیگنال استفاده نمی‌شود",
                         color = TextGray,
                         fontSize = 12.sp
                     )
@@ -3368,7 +3368,7 @@ private fun XauAnalysisPriceDrawer(
 
                 if (loading && quote == null) {
                     CircularProgressIndicator(color = DarkGold)
-                    Text("در حال دریافت قیمت XAU S...")
+                    Text("در حال دریافت قیمت کمکی XAUS...")
                 }
 
                 quote?.let { q ->
@@ -3391,15 +3391,15 @@ private fun XauAnalysisPriceDrawer(
                     )
 
                     Text(
-                        if (q.isFresh) "داده تازه و مرجع اعتبارسنجی فعال است"
-                        else "هشدار: قیمت XAU S تازه نیست؛ سیگنال‌ها غیرفعال می‌مانند",
+                        if (q.isFresh) "قیمت کمکی تازه است"
+                        else "هشدار: قیمت کمکی XAUS تازه نیست",
                         color = if (q.isFresh) Green else Red
                     )
 
                     Text("منبع داده: ${q.source}", color = TextGray)
                                 } ?: if (!loading) {
                     Text(
-                        "قیمت XAU S دریافت نشده است؛ اعتبارسنجی سیگنال فعال نیست.",
+                        "قیمت کمکی XAUS دریافت نشده است.",
                         color = Red
                     )
                 } else {
