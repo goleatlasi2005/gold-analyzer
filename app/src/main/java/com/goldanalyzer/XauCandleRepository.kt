@@ -92,7 +92,8 @@ class XauCandleRepository(
                         symbol = "XAUUSD",
                         interval = intervalLabel(intervalMinutes),
                         candles = storedCandles,
-                        sourceAsOfMillis = null
+                        sourceAsOfMillis = storedCandles.maxOfOrNull { it.closeTime },
+                        fetchedAtMillis = database.readLastFetchTime(intervalMinutes)
                     )
                     // A database-restored entry uses savedAt=0 to force a
                     // fresh provider check, but its candles can be shown now.
@@ -141,7 +142,10 @@ class XauCandleRepository(
                         System.currentTimeMillis()
                     }
                     database.saveLastFetchTime(intervalMinutes, refreshBaseAt)
-                    val result = fetched.copy(candles = mergedCandles)
+                    val result = fetched.copy(
+                        candles = mergedCandles,
+                        sourceAsOfMillis = mergedCandles.maxOfOrNull { it.closeTime }
+                    )
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
                             series = result,
@@ -375,9 +379,10 @@ class XauCandleRepository(
             error("هیچ کندل کامل و معتبری از Twelve Data دریافت نشد")
         }
 
-        // Freshness here means the Worker response time, not the timestamp
-        // of the latest market candle (which naturally pauses when the market closes).
-        val sourceAsOfMillis = fetchedAtMillis.takeIf { it > 0L } ?: nowMillis
+        // Keep market-data time separate from transport time. The latest
+        // completed candle is the source timestamp used by signal freshness;
+        // fetchedAtMillis only records when this HTTP response arrived.
+        val latestCandleClose = sorted.maxOfOrNull { it.closeTime }
 
         return CandleSeries(
             symbol = "XAUUSD",
@@ -387,7 +392,8 @@ class XauCandleRepository(
                 else -> "${intervalMinutes}min"
             },
             candles = sorted,
-            sourceAsOfMillis = sourceAsOfMillis
+            sourceAsOfMillis = latestCandleClose,
+            fetchedAtMillis = fetchedAtMillis.takeIf { it > 0L }
         )
     }
 
