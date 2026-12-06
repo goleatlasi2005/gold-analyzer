@@ -86,6 +86,9 @@ var mesghalPrices by remember {
 }
 var mesghalPriceLoading by remember { mutableStateOf(false) }
 var mesghalPriceError by remember { mutableStateOf<String?>(null) }
+var dollarQuote by remember { mutableStateOf<DollarQuote?>(null) }
+var dollarLoading by remember { mutableStateOf(false) }
+var dollarError by remember { mutableStateOf<String?>(null) }
 var ayiarCandles by remember {  
     mutableStateOf<CandleSeries?>(null)  
 }  
@@ -188,6 +191,7 @@ val ayiarMarketRepository = remember {
 }
 val xauCandleRepository = remember { XauCandleRepository() }
 val mesghalRepository = remember { MesghalRepository() }
+val dollarRepository = remember { DollarRepository(talasanjRepository) }
 val mesghalRefreshMutex = remember { Mutex() }
 val refreshMutex = remember { Mutex() }  
 val combinedRefreshMutex = remember { Mutex() } 
@@ -198,7 +202,8 @@ val markets = listOf(
     "طلای ۱۸ عیار",  
     "صندوق طلای عیار",
     "مظنه طلا",
-    "انس جهانی طلا"  
+    "انس جهانی طلا",
+    "دلار"  
 )  
 
 val timeframes = listOf(  
@@ -502,6 +507,21 @@ suspend fun refreshMesghalPrice() {
     }
 }
 
+suspend fun refreshDollarPrice() {
+    dollarLoading = dollarQuote == null
+    dollarError = null
+
+    try {
+        dollarQuote = dollarRepository.getPrice()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        dollarError = e.message ?: "خطا در دریافت قیمت دلار"
+    } finally {
+        dollarLoading = false
+    }
+}
+
 suspend fun refreshSelectedMarket() {
     if (selectedMarket == "مظنه طلا") {
         refreshMesghalPrice()
@@ -559,6 +579,9 @@ suspend fun refreshSelectedMarket() {
                 } catch (_: Exception) {
                     // اعتبار قیمت قبلی با زمان ثبت آن کنترل می‌شود.
                 }
+            }
+            "دلار" -> {
+                refreshDollarPrice()
             }
             "صندوق طلای عیار" -> {
                 priceLoading = true
@@ -675,6 +698,14 @@ changePercent = talasanj.ounceChangePercent
         "مظنه طلا" -> {
             while (true) {
                 refreshMesghalPrice()
+                delay(60_000L)
+            }
+        }
+        "دلار" -> {
+            while (true) {
+                refreshMutex.withLock {
+                    refreshDollarPrice()
+                }
                 delay(60_000L)
             }
         }
@@ -944,7 +975,7 @@ MaterialTheme {
                         modifier = Modifier.padding(15.dp),  
                         verticalAlignment = Alignment.CenterVertically  
                     ) {  
-                        Text("🪙", fontSize = 25.sp)  
+                        Text(if (market == "دلار") "💵" else "🪙", fontSize = 25.sp)  
                         Spacer(Modifier.width(12.dp))  
                         Text(  
                             market,  
@@ -962,7 +993,7 @@ MaterialTheme {
                     }  
                 }  
             }  
-if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا" && selectedMarket != "دلار") {
     Text(
         "انتخاب تایم‌فریم",
         color = TextDark,
@@ -1061,7 +1092,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه ط
                         fontWeight = FontWeight.Bold  
                     )  
 
-                    if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
+                    if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا" && selectedMarket != "دلار") {
     Text(
         "تایم‌فریم: $selectedTimeframe",
         color = TextGray
@@ -1070,7 +1101,14 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه ط
 
                     HorizontalDivider(color = Color(0xFFEAEAEA))  
 
-                    when (selectedMarket) {  
+                    when (selectedMarket) {
+                        "دلار" -> {
+                            DollarPriceContent(
+                                quote = dollarQuote,
+                                loading = dollarLoading,
+                                error = dollarError
+                            )
+                        }
                         "انس جهانی طلا" -> {                              SpotPriceSourceDrawer(
                                 quote = spotQuote,
                                 loading = priceLoading
@@ -1413,7 +1451,7 @@ if (selectedMarket == "مظنه طلا") {
     MesghalAnalyticsAccordion()
 }
 
-if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا" && selectedMarket != "دلار") {
     ExpandableSection("نمودار قیمت") {
         when (selectedMarket) {
             "صندوق طلای عیار" -> {
@@ -1480,7 +1518,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه ط
         }
     }
 }
-if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا" && selectedMarket != "دلار") {
             ExpandableSection("سیگنال معاملاتی") {  
                 when (selectedMarket) {  
                     "صندوق طلای عیار" -> {  
@@ -1613,7 +1651,7 @@ quoteFresh = xauQuoteFresh,
                                     }
             }
 }
-if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا" && selectedMarket != "دلار") {
             // سیگنال ترکیبی کوتاه‌مدت  
             ExpandableSection("سیگنال ترکیبی کوتاه‌مدت") {
     when (selectedMarket) {
@@ -1707,7 +1745,7 @@ quoteFresh = xauQuoteFresh,
                 }
             }  
 }
-if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا" && selectedMarket != "دلار") {
             ExpandableSection("تحلیل تکنیکال") {  
                 if (selectedMarket == "صندوق طلای عیار") {  
                     Text(  
@@ -1900,7 +1938,7 @@ HorizontalDivider(color = Color(0xFFEAEAEA))
                 }
             }
 }
-if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا" && selectedMarket != "دلار") {
             // کشوی مستقل حمایت و مقاومت  
             ExpandableSection("حمایت و مقاومت") {  
                 if (selectedMarket == "انس جهانی طلا") {
@@ -3382,5 +3420,70 @@ private fun XauAnalysisPriceDrawer(
                 )
             }
         }
+    }
+}
+
+
+
+@Composable
+private fun DollarPriceContent(
+    quote: DollarQuote?,
+    loading: Boolean,
+    error: String?
+) {
+    val uriHandler = LocalUriHandler.current
+
+    Text(
+        "قیمت دلار بازار آزاد",
+        color = TextGray
+    )
+
+    if (loading && quote == null) {
+        CircularProgressIndicator(color = DarkGold)
+        Text("در حال دریافت قیمت دلار...")
+    }
+
+    quote?.let { q ->
+        Text(
+            String.format(
+                Locale.US,
+                "%,.0f تومان",
+                q.priceToman.toDouble()
+            ),
+            color = DarkGold,
+            fontSize = 29.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text(
+            "زمان قیمت: ${formatTehranTime(q.observedAtMillis)}",
+            color = TextGray
+        )
+
+        Text(
+            if (q.isFresh) "داده تازه" else "هشدار: آخرین قیمت دریافتی قدیمی است",
+            color = if (q.isFresh) Green else Red
+        )
+
+        Text(
+            text = if (q.source == "طلاسنج") "قیمت‌ها از طلاسنج" else "منبع دوم: نرخ‌آرا",
+            color = Color(0xFF1565C0),
+            modifier = Modifier.clickable {
+                uriHandler.openUri(
+                    if (q.source == "طلاسنج") {
+                        "https://talasanj.info"
+                    } else {
+                        "https://nerkhara.com/dollar/"
+                    }
+                )
+            }
+        )
+    } ?: if (!loading) {
+        Text(
+            error ?: "قیمت دلار دریافت نشده است.",
+            color = Red
+        )
+    } else {
+        Unit
     }
 }
