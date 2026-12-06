@@ -33,7 +33,7 @@ class TalasanjRepository(
         .build()
 ) {
     companion object {
-        private const val CACHE_TTL_MILLIS = 30_000L
+        private const val CACHE_TTL_MILLIS = 60_000L
         private val requestMutex = Mutex()
         @Volatile private var cachedPrices: TalasanjPrices? = null
         @Volatile private var cachedAtMillis: Long = 0L
