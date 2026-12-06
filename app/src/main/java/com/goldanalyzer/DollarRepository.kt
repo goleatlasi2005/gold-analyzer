@@ -105,21 +105,23 @@ class DollarRepository(
         )
     }
 
-    private suspend fun getTalasanjQuote(): DollarQuote? = try {
-        val prices = talasanjRepository.getPrices()
-        val price = prices.usdToman ?: return null
-        val timestamp = prices.usdUpdatedAt?.takeIf { it.isNotBlank() }
-            ?: prices.updatedAt
-        buildQuote(
-            price = price.toDouble(),
-            source = "طلاسنج",
-            observedAt = parseUtcTimestamp(timestamp),
-            changePercent = prices.usdChangePercent
-        )
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
+    private suspend fun getTalasanjQuote(): DollarQuote? {
+        return try {
+            val prices = talasanjRepository.getPrices()
+            val price = prices.usdToman ?: return null
+            val timestamp = prices.usdUpdatedAt?.takeIf { it.isNotBlank() }
+                ?: prices.updatedAt
+            buildQuote(
+                price = price.toDouble(),
+                source = "طلاسنج",
+                observedAt = parseUtcTimestamp(timestamp),
+                changePercent = prices.usdChangePercent
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun getNerkhAraQuote(): DollarQuote? = try {
