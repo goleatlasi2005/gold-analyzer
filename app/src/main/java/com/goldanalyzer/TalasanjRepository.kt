@@ -3,6 +3,8 @@ package com.goldanalyzer
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -16,7 +18,10 @@ data class TalasanjPrices(
     val mesghalChangePercent: Double?,
     val ounceChangePercent: Double?,
     val updatedAt: String,
-    val marketOpen: Boolean
+    val marketOpen: Boolean,
+    val usdToman: Long? = null,
+    val usdUpdatedAt: String? = null,
+    val usdChangePercent: Double? = null
 )
 
 class TalasanjRepository(
@@ -27,9 +32,17 @@ class TalasanjRepository(
         .callTimeout(25, TimeUnit.SECONDS)
         .build()
 ) {
+    companion object {
+        private const val CACHE_TTL_MILLIS = 60_000L
+        private val requestMutex = Mutex()
+        @Volatile private var cachedPrices: TalasanjPrices? = null
+        @Volatile private var cachedAtMillis: Long = 0L
+    }
 
-    suspend fun getPrices(): TalasanjPrices =
-        withContext(Dispatchers.IO) {
+    suspend fun getPrices(): TalasanjPrices = requestMutex.withLock {
+        val now = System.currentTimeMillis()
+        cachedPrices?.takeIf { now - cachedAtMillis < CACHE_TTL_MILLIS }
+            ?: withContext(Dispatchers.IO) {
 
             val request = Request.Builder()
                 .url("https://damp-tooth-c9ca.gole-atlasi2005.workers.dev/")
@@ -123,7 +136,7 @@ class TalasanjRepository(
                     "price"
                 )
 
-                TalasanjPrices(
+                val parsed = TalasanjPrices(
                     gold18Toman = gold18,
                     mesghalToman = mesghal,
                     ounceUsd = ounce,
@@ -131,8 +144,21 @@ class TalasanjRepository(
                     mesghalChangePercent = readChangePercent(mesghalObject),
                     ounceChangePercent = readChangePercent(ounceObject),
                     updatedAt = root.optString("updated_at", ""),
-                    marketOpen = root.optBoolean("market_open", false)
+                    marketOpen = root.optBoolean("market_open", false),
+                    usdToman = prices.optJSONObject("usd")?.let { usdObject ->
+                        runCatching { readPositiveLong(usdObject, "price") }.getOrNull()
+                    },
+                    usdUpdatedAt = prices.optJSONObject("usd")
+                        ?.optString("updated_at")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: root.optString("updated_at", ""),
+                    usdChangePercent = prices.optJSONObject("usd")
+                        ?.let { readChangePercent(it) }
                 )
+                cachedPrices = parsed
+                cachedAtMillis = System.currentTimeMillis()
+                parsed
             }
-        }
+    }
+}
 }
