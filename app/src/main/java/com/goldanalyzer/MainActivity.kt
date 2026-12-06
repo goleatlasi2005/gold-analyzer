@@ -84,6 +84,8 @@ var mesghalQuote by remember {
 var mesghalPrices by remember {
     mutableStateOf<MesghalPrices?>(null)
 }
+var mesghalPriceLoading by remember { mutableStateOf(false) }
+var mesghalPriceError by remember { mutableStateOf<String?>(null) }
 var ayiarCandles by remember {  
     mutableStateOf<CandleSeries?>(null)  
 }  
@@ -186,6 +188,7 @@ val ayiarMarketRepository = remember {
 }
 val xauCandleRepository = remember { XauCandleRepository() }
 val mesghalRepository = remember { MesghalRepository() }
+val mesghalRefreshMutex = remember { Mutex() }
 val refreshMutex = remember { Mutex() }  
 val combinedRefreshMutex = remember { Mutex() } 
 val xauSnapshotMutex = remember { Mutex() }
@@ -465,7 +468,46 @@ suspend fun refreshXauSnapshot() {
     }
 }
 
+suspend fun refreshMesghalPrice() {
+    mesghalRefreshMutex.withLock {
+        mesghalPriceLoading = mesghalQuote == null
+        mesghalPriceError = null
+
+        try {
+            mesghalPrices = mesghalRepository.getLivePrices()
+
+            val availableQuotes = listOf(
+                mesghalPrices?.talasanj,
+                mesghalPrices?.tgju,
+                mesghalPrices?.nerkhAra
+            ).filterNotNull()
+
+            mesghalQuote = availableQuotes.firstOrNull { it.isFresh }
+                ?: availableQuotes.firstOrNull()
+
+            mesghalPriceError = when {
+                mesghalQuote == null ->
+                    "قیمت مظنه از هیچ‌یک از منابع دریافت نشد."
+                !mesghalQuote!!.isFresh ->
+                    "هشدار: آخرین قیمت مظنه قدیمی است."
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mesghalPriceError = e.message ?: "خطا در دریافت قیمت مظنه"
+        } finally {
+            mesghalPriceLoading = false
+        }
+    }
+}
+
 suspend fun refreshSelectedMarket() {
+    if (selectedMarket == "مظنه طلا") {
+        refreshMesghalPrice()
+        return
+    }
+
     refreshMutex.withLock {
         priceError = null
         chartError = null
@@ -534,36 +576,7 @@ suspend fun refreshSelectedMarket() {
                 loadAyiarChart()
             }
 
-            "مظنه طلا" -> {
-                priceLoading = true
-                try {
-                    mesghalPrices = mesghalRepository.getLivePrices()
-                    val availableQuotes = listOf(
-    mesghalPrices?.talasanj,
-    mesghalPrices?.tgju,
-    mesghalPrices?.nerkhAra
-).filterNotNull()
-
-mesghalQuote = availableQuotes.firstOrNull { it.isFresh }
-    ?: availableQuotes.firstOrNull()
-
-priceError = when {
-    mesghalQuote == null ->
-        "قیمت مظنه از هیچ‌یک از منابع دریافت نشد."
-    !mesghalQuote!!.isFresh ->
-        "هشدار: آخرین قیمت مظنه قدیمی است."
-    else -> null
-}
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    priceError =
-                        e.message ?: "خطا در دریافت قیمت مظنه"
-                } finally {
-                    priceLoading = false
-                }
-            }
-
+            
             else -> {
                 tgjuPanelRefreshKey++
                 priceError = null
@@ -661,35 +674,7 @@ changePercent = talasanj.ounceChangePercent
         }  
         "مظنه طلا" -> {
             while (true) {
-                refreshMutex.withLock {
-                    priceLoading = mesghalQuote == null
-                    try {
-                        mesghalPrices = mesghalRepository.getLivePrices()
-val availableQuotes = listOf(
-    mesghalPrices?.talasanj,
-    mesghalPrices?.tgju,
-    mesghalPrices?.nerkhAra
-).filterNotNull()
-
-mesghalQuote = availableQuotes.firstOrNull { it.isFresh }
-    ?: availableQuotes.firstOrNull()
-
-priceError = when {
-    mesghalQuote == null ->
-        "قیمت مظنه از هیچ‌یک از منابع دریافت نشد."
-    !mesghalQuote!!.isFresh ->
-        "هشدار: آخرین قیمت مظنه قدیمی است."
-    else -> null
-}
-
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        priceError = e.message ?: "خطا در دریافت قیمت مظنه"
-                    } finally {
-                        priceLoading = false
-                    }
-                }
+                refreshMesghalPrice()
                 delay(60_000L)
             }
         }
@@ -1150,7 +1135,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه ط
 
     val uriHandler = LocalUriHandler.current
 
-    if (priceLoading && mesghalPrices == null) {
+    if (mesghalPriceLoading && mesghalPrices == null) {
         CircularProgressIndicator(color = DarkGold)
         Text("در حال دریافت قیمت از طلاسنج و منابع مقایسه‌ای...")
     }
@@ -1404,12 +1389,16 @@ else -> {
     }
 }
                     }
-                    if (priceError != null) {  
-                        Text(  
-                            "پیام: $priceError",  
-                            color = Red,  
-                            fontSize = 13.sp  
-                        )  
+                    val displayedPriceError =
+                        if (selectedMarket == "مظنه طلا") mesghalPriceError
+                        else priceError
+
+                    if (displayedPriceError != null) {
+                        Text(
+                            "پیام: $displayedPriceError",
+                            color = Red,
+                            fontSize = 13.sp
+                        )
                     }  
                 }  
             }
