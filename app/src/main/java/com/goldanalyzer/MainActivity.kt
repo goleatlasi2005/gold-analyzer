@@ -977,7 +977,7 @@ MaterialTheme {
                     }  
                 }  
             }  
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
     Text(
         "انتخاب تایم‌فریم",
         color = TextDark,
@@ -1076,7 +1076,7 @@ if (selectedMarket != "طلای ۱۸ عیار") {
                         fontWeight = FontWeight.Bold  
                     )  
 
-                    if (selectedMarket != "طلای ۱۸ عیار") {
+                    if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
     Text(
         "تایم‌فریم: $selectedTimeframe",
         color = TextGray
@@ -1414,7 +1414,11 @@ else -> {
                 }  
             }
             
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket == "مظنه طلا") {
+    MesghalAnalyticsAccordion()
+}
+
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
     ExpandableSection("نمودار قیمت") {
         when (selectedMarket) {
             "صندوق طلای عیار" -> {
@@ -1481,7 +1485,7 @@ if (selectedMarket != "طلای ۱۸ عیار") {
         }
     }
 }
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
             ExpandableSection("سیگنال معاملاتی") {  
                 when (selectedMarket) {  
                     "صندوق طلای عیار" -> {  
@@ -1614,7 +1618,7 @@ quoteFresh = xauQuoteFresh,
                                     }
             }
 }
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
             // سیگنال ترکیبی کوتاه‌مدت  
             ExpandableSection("سیگنال ترکیبی کوتاه‌مدت") {
     when (selectedMarket) {
@@ -1708,7 +1712,7 @@ quoteFresh = xauQuoteFresh,
                 }
             }  
 }
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
             ExpandableSection("تحلیل تکنیکال") {  
                 if (selectedMarket == "صندوق طلای عیار") {  
                     Text(  
@@ -1901,7 +1905,7 @@ HorizontalDivider(color = Color(0xFFEAEAEA))
                 }
             }
 }
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه طلا") {
             // کشوی مستقل حمایت و مقاومت  
             ExpandableSection("حمایت و مقاومت") {  
                 if (selectedMarket == "انس جهانی طلا") {
