@@ -515,12 +515,18 @@ suspend fun refreshDollarPrice() {
     try {
         val received = dollarRepository.getQuotes()
         val previous = dollarQuotes
-        dollarQuotes = DollarQuotes(
+        val mergedQuotes = DollarQuotes(
             talasanj = received.talasanj ?: previous?.talasanj,
             nerkhAra = received.nerkhAra ?: previous?.nerkhAra,
             tgju = received.tgju ?: previous?.tgju
         )
-        if (dollarQuotes?.hasAnyQuote() != true) {
+        dollarQuotes = mergedQuotes
+        if (mergedQuotes.quoteFor(selectedDollarSource) == null) {
+            selectedDollarSource = listOf("طلاسنج", "نرخ‌آرا", "TGJU")
+                .firstOrNull { mergedQuotes.quoteFor(it) != null }
+                ?: selectedDollarSource
+        }
+        if (mergedQuotes.hasAnyQuote() != true) {
             dollarError = "قیمت دلار از هیچ‌یک از سه منبع دریافت نشده است."
         }
     } catch (e: CancellationException) {
