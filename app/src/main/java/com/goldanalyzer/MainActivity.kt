@@ -86,7 +86,8 @@ var mesghalPrices by remember {
 }
 var mesghalPriceLoading by remember { mutableStateOf(false) }
 var mesghalPriceError by remember { mutableStateOf<String?>(null) }
-var dollarQuote by remember { mutableStateOf<DollarQuote?>(null) }
+var dollarQuotes by remember { mutableStateOf<DollarQuotes?>(null) }
+var selectedDollarSource by remember { mutableStateOf("طلاسنج") }
 var dollarLoading by remember { mutableStateOf(false) }
 var dollarError by remember { mutableStateOf<String?>(null) }
 var ayiarCandles by remember {  
@@ -190,7 +191,7 @@ val ayiarMarketRepository = remember {
     AyiarMarketCandleRepository(ayiarRepository)
 }
 val xauCandleRepository = remember { XauCandleRepository() }
-val mesghalRepository = remember { MesghalRepository() }
+val mesghalRepository = remember { MesghalRepository(talasanjRepository = talasanjRepository) }
 val dollarRepository = remember { DollarRepository(talasanjRepository) }
 val mesghalRefreshMutex = remember { Mutex() }
 val refreshMutex = remember { Mutex() }  
@@ -508,11 +509,20 @@ suspend fun refreshMesghalPrice() {
 }
 
 suspend fun refreshDollarPrice() {
-    dollarLoading = dollarQuote == null
+    dollarLoading = dollarQuotes?.hasAnyQuote() != true
     dollarError = null
 
     try {
-        dollarQuote = dollarRepository.getPrice()
+        val received = dollarRepository.getQuotes()
+        val previous = dollarQuotes
+        dollarQuotes = DollarQuotes(
+            talasanj = received.talasanj ?: previous?.talasanj,
+            nerkhAra = received.nerkhAra ?: previous?.nerkhAra,
+            tgju = received.tgju ?: previous?.tgju
+        )
+        if (dollarQuotes?.hasAnyQuote() != true) {
+            dollarError = "قیمت دلار از هیچ‌یک از سه منبع دریافت نشده است."
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -1104,7 +1114,9 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "مظنه ط
                     when (selectedMarket) {
                         "دلار" -> {
                             DollarPriceContent(
-                                quote = dollarQuote,
+                                quotes = dollarQuotes,
+                                selectedSource = selectedDollarSource,
+                                onSourceSelected = { selectedDollarSource = it },
                                 loading = dollarLoading,
                                 error = dollarError
                             )
@@ -3427,63 +3439,91 @@ private fun XauAnalysisPriceDrawer(
 
 @Composable
 private fun DollarPriceContent(
-    quote: DollarQuote?,
+    quotes: DollarQuotes?,
+    selectedSource: String,
+    onSourceSelected: (String) -> Unit,
     loading: Boolean,
     error: String?
 ) {
     val uriHandler = LocalUriHandler.current
+    val quote = quotes?.quoteFor(selectedSource)
 
-    Text(
-        "قیمت دلار بازار آزاد",
-        color = TextGray
-    )
+    Text("قیمت دلار بازار آزاد", color = TextGray)
 
-    if (loading && quote == null) {
-        CircularProgressIndicator(color = DarkGold)
-        Text("در حال دریافت قیمت دلار...")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        listOf("طلاسنج", "نرخ‌آرا", "TGJU").forEach { source ->
+            FilterChip(
+                selected = selectedSource == source,
+                onClick = { onSourceSelected(source) },
+                label = { Text(source) }
+            )
+        }
     }
 
-    quote?.let { q ->
+    if (loading && quotes?.hasAnyQuote() != true) {
+        CircularProgressIndicator(color = DarkGold)
+        Text("در حال دریافت قیمت از منابع...")
+    }
+
+    if (quote != null) {
         Text(
             String.format(
                 Locale.US,
-                "%,.0f تومان",
-                q.priceToman.toDouble()
+                "%,d ریال",
+                quote.priceToman * 10L
             ),
             color = DarkGold,
             fontSize = 29.sp,
             fontWeight = FontWeight.Bold
         )
 
+        ChangePercentRow(quote.changePercent)
+
         Text(
-            "زمان قیمت: ${formatTehranTime(q.observedAtMillis)}",
+            "زمان ثبت قیمت: ${formatTehranTime(quote.observedAtMillis)}",
             color = TextGray
         )
 
         Text(
-            if (q.isFresh) "داده تازه" else "هشدار: آخرین قیمت دریافتی قدیمی است",
-            color = if (q.isFresh) Green else Red
+            if (quote.isFresh) "داده تازه است"
+            else "هشدار: آخرین قیمت دریافتی این منبع قدیمی است",
+            color = if (quote.isFresh) Green else Red
         )
 
         Text(
-            text = if (q.source == "طلاسنج") "قیمت‌ها از طلاسنج" else "منبع دوم: نرخ‌آرا",
+            when (selectedSource) {
+                "طلاسنج" -> "قیمت‌ها از طلاسنج"
+                "نرخ‌آرا" -> "منبع قیمت: نرخ‌آرا"
+                else -> "منبع قیمت: TGJU"
+            },
             color = Color(0xFF1565C0),
             modifier = Modifier.clickable {
                 uriHandler.openUri(
-                    if (q.source == "طلاسنج") {
-                        "https://talasanj.info"
-                    } else {
-                        "https://nerkhara.com/dollar/"
+                    when (selectedSource) {
+                        "طلاسنج" -> "https://talasanj.info"
+                        "نرخ‌آرا" -> "https://nerkhara.com/dollar/"
+                        else -> "https://www.tgju.org/profile/price_dollar_rl"
                     }
                 )
             }
         )
-    } ?: if (!loading) {
+    } else if (!loading) {
         Text(
-            error ?: "قیمت دلار دریافت نشده است.",
+            error ?: "از منبع انتخاب‌شده هنوز قیمتی دریافت نشده است.",
             color = Red
         )
     } else {
-        Unit
+        Text("در حال دریافت آخرین قیمت این منبع...", color = TextGray)
+    }
+
+    if (quotes?.hasAnyQuote() == true) {
+        Text(
+            "قیمت هر منبع مستقل نگهداری می‌شود؛ در صورت قطع ارتباط، آخرین قیمت ثبت‌شدهٔ همان منبع نمایش داده خواهد شد.",
+            color = TextGray,
+            fontSize = 12.sp
+        )
     }
 }
