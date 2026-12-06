@@ -1255,6 +1255,10 @@ Text(
         }
     }
 
+    ExpandableSection(
+        title = "مقایسه اختلاف قیمت منابع",
+        initiallyExpanded = false
+    ) {
     if (talasanj != null && tgju != null) {
         val difference = kotlin.math.abs(
             talasanj.currentPriceRial - tgju.currentPriceRial
@@ -1378,6 +1382,8 @@ if (
         color = TextDark
     )
 }
+
+    }
     if (mesghalPrices == null && !priceLoading) {
         Text("قیمت مظنه از هیچ‌کدام از منابع دریافت نشد.", color = Red)
     }
