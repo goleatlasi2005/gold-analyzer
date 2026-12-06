@@ -3475,6 +3475,9 @@ private fun DollarPriceContent(
     }
 
     if (quote != null) {
+        val isFreshNow = quote.isFresh &&
+            System.currentTimeMillis() - quote.observedAtMillis <= 15 * 60 * 1000L
+
         Text(
             String.format(
                 Locale.US,
@@ -3494,9 +3497,9 @@ private fun DollarPriceContent(
         )
 
         Text(
-            if (quote.isFresh) "داده تازه است"
+            if (isFreshNow) "داده تازه است"
             else "هشدار: آخرین قیمت دریافتی این منبع قدیمی است",
-            color = if (quote.isFresh) Green else Red
+            color = if (isFreshNow) Green else Red
         )
 
         Text(
