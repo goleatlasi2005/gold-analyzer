@@ -18,6 +18,22 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    val twelveDataClientToken = providers
+        .environmentVariable("TWELVE_DATA_CLIENT_TOKEN")
+        .orElse("")
+        .get()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
+    defaultConfig {
+        buildConfigField(
+            "String",
+            "TWELVE_DATA_CLIENT_TOKEN",
+            "\"${twelveDataClientToken}\""
+        )
     }
 
     compileOptions {
