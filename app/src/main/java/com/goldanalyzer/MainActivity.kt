@@ -799,7 +799,8 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
                 mesghalTimeframeAnalysis =
                     TimeframeAnalysisStore.getAnalysis(
                         repository = mesghalCandleRepository,
-                        intervalMinutes = intervalMinutes.takeIf { it > 0 }
+                        intervalMinutes = intervalMinutes.takeIf { it > 0 },
+                        forceRefresh = true
                     )
             } catch (e: CancellationException) {
                 throw e
@@ -813,7 +814,9 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
                 mesghalAnalysisLoading = false
             }
 
-            delay(chartRefreshIntervalMillis(intervalMinutes))
+            // دریافت کندل و محاسبه مجدد، کمی پس از بسته‌شدن کندل بعدی
+            // انجام می‌شود؛ بدون نیاز به جابه‌جایی بین تایم‌فریم‌ها.
+            delay(delayUntilNextCandleCloseMillis(intervalMinutes))
         }
     } else if (selectedMarket == "انس جهانی طلا") {
         // تحلیل انس پس از دریافت کندل در loadXauChart اجرا می‌شود.
