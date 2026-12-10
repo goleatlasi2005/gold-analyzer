@@ -74,7 +74,6 @@ class XauCandleRepository(
             val cached = cache[intervalMinutes]
 
             if (
-                !forceRefresh &&
                 cached != null &&
                 now - cached.savedAt < minimumRefreshInterval
             ) {
