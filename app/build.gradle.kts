@@ -8,19 +8,6 @@ android {
     namespace = "com.goldanalyzer"
     compileSdk = 35
 
-    defaultConfig {
-        applicationId = "com.goldanalyzer"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
-    }
-
-    buildFeatures {
-        compose = true
-        buildConfig = true
-    }
-
     val twelveDataClientToken = providers
         .environmentVariable("TWELVE_DATA_CLIENT_TOKEN")
         .orElse("")
@@ -29,12 +16,23 @@ android {
         .replace("\"", "\\\"")
 
     defaultConfig {
+        applicationId = "com.goldanalyzer"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
         buildConfigField(
             "String",
             "TWELVE_DATA_CLIENT_TOKEN",
             "\"${twelveDataClientToken}\""
         )
     }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
