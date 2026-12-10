@@ -19,7 +19,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
-import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
@@ -54,8 +56,16 @@ class XauCandleRepository(
 
         val now = System.currentTimeMillis()
 
-        val minimumRefreshInterval =
-            if (intervalMinutes == 0) 5 * 60_000L else 15_000L
+        // محدودیت درخواست Twelve Data: هر تایم‌فریم فقط در بازه مناسب خودش تازه‌سازی می‌شود.
+        // حتی forceRefresh نیز نباید باعث مصرف مکرر اعتبار API شود.
+        val minimumRefreshInterval = when (intervalMinutes) {
+            5 -> 60_000L
+            15 -> 60_000L
+            30 -> 2 * 60_000L
+            60 -> 5 * 60_000L
+            240 -> 15 * 60_000L
+            else -> 60 * 60_000L
+        }
 
         var shouldStart = false
 
@@ -140,251 +150,98 @@ class XauCandleRepository(
     ): CandleSeries = withContext(Dispatchers.IO) {
 
         val sourceInterval = when (intervalMinutes) {
-            240 -> "60m"
-            0 -> "1d"
-            else -> "${intervalMinutes}m"
-        }
-
-        val range = when (intervalMinutes) {
-            5, 15 -> "5d"
-            30, 60 -> "1mo"
-            240 -> "3mo"
-            else -> "1y"
+            5 -> "5min"
+            15 -> "15min"
+            30 -> "30min"
+            60 -> "1h"
+            240 -> "4h"
+            0 -> "1day"
+            else -> error("تایم‌فریم انس معتبر نیست")
         }
 
         val request = Request.Builder()
             .url(
-                "https://xaus.com/api/v1/chart" +
-                    "?symbol=xau" +
-                    "&range=$range" +
-                    "&interval=$sourceInterval"
+                "https://gold-analyzer-twelvedata.gole-atlasi2005.workers.dev/candles" +
+                    "?interval=$sourceInterval&outputsize=5000"
             )
             .header("Accept", "application/json")
-            .header("User-Agent", "Mozilla/5.0")
+            .header("X-Client-Token", BuildConfig.TWELVE_DATA_CLIENT_TOKEN)
             .get()
             .build()
 
         var lastError: IOException? = null
 
         for (attempt in 0..1) {
-
             currentCoroutineContext().ensureActive()
-
             try {
                 httpClient.newCall(request).execute().use { response ->
-
                     currentCoroutineContext().ensureActive()
-
                     if (!response.isSuccessful) {
-                        error("خطای دریافت کندل انس: ${response.code}")
+                        error("خطای دریافت کندل انس از Twelve Data: ${response.code}")
                     }
-
                     val body = response.body?.string()
-                        ?: error("پاسخی برای نمودار انس دریافت نشد")
-
+                        ?: error("پاسخی برای کندل‌های انس دریافت نشد")
                     currentCoroutineContext().ensureActive()
-
-                    return@withContext parseCandles(
-                        body = body,
-                        intervalMinutes = intervalMinutes
-                    )
+                    return@withContext parseCandles(body, intervalMinutes)
                 }
-
             } catch (e: CancellationException) {
                 throw e
-
             } catch (e: IOException) {
-
                 currentCoroutineContext().ensureActive()
                 lastError = e
-
-                if (attempt == 0) {
-                    delay(500L)
-                }
+                if (attempt == 0) delay(500L)
             }
         }
-
-        throw (
-            lastError
-                ?: IOException("ارتباط با سرور انس برقرار نشد")
-            )
+        throw (lastError ?: IOException("ارتباط با سرور کندل انس برقرار نشد"))
     }
 
-    private suspend fun parseCandles(
-        body: String,
-        intervalMinutes: Int
-    ): CandleSeries {
-
+    private suspend fun parseCandles(body: String, intervalMinutes: Int): CandleSeries {
         val root = JSONObject(body)
-
-        val sourceAsOfMillis = runCatching {
-            val asOf = root
-                .optJSONObject("data_state")
-                ?.optString("as_of")
-                ?.takeIf { it.isNotBlank() }
-                ?: return@runCatching null
-
-            Instant.parse(asOf).toEpochMilli()
-        }.getOrNull()
-
-        val points = root.optJSONArray("points")
-            ?: error("اطلاعات کندل انس در پاسخ وجود ندارد")
-
-        val durationMinutes = when (intervalMinutes) {
-            0 -> 1440
-            240 -> 60
-            else -> intervalMinutes
+        if (root.optString("status") != "ok") {
+            val message = root.optString("message")
+                .ifBlank { "پاسخ معتبر از Twelve Data دریافت نشد" }
+            error(message)
         }
-
+        val values = root.optJSONArray("values")
+            ?: error("فهرست کندل‌های Twelve Data در پاسخ وجود ندارد")
+        val durationMinutes = if (intervalMinutes == 0) 1440 else intervalMinutes
         val durationMillis = durationMinutes * 60_000L
+        val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val candles = mutableListOf<Candle>()
 
-        for (i in 0 until points.length()) {
+        for (i in 0 until values.length()) {
+            if (i % 100 == 0) currentCoroutineContext().ensureActive()
+            val item = values.optJSONObject(i) ?: continue
+            val openTime = runCatching {
+                LocalDateTime.parse(item.optString("datetime"), formatter)
+                    .toInstant(ZoneOffset.UTC).toEpochMilli()
+            }.getOrNull() ?: continue
+            val open = item.optDouble("open", Double.NaN)
+            val high = item.optDouble("high", Double.NaN)
+            val low = item.optDouble("low", Double.NaN)
+            val close = item.optDouble("close", Double.NaN)
+            val volume = item.optDouble("volume", 0.0)
+            if (openTime <= 0L || openTime > Long.MAX_VALUE - durationMillis ||
+                !open.isFinite() || !high.isFinite() || !low.isFinite() ||
+                !close.isFinite() || !volume.isFinite() || open <= 0.0 ||
+                high <= 0.0 || low <= 0.0 || close <= 0.0 || volume < 0.0 ||
+                high < low || high < maxOf(open, close) || low > minOf(open, close)) continue
 
-            if (i % 100 == 0) {
-                currentCoroutineContext().ensureActive()
-            }
-
-            val item = points.optJSONObject(i) ?: continue
-
-            val timestamp = item.optLong("t", 0L)
-            val open = item.optDouble("o", Double.NaN)
-            val high = item.optDouble("h", Double.NaN)
-            val low = item.optDouble("l", Double.NaN)
-            val close = item.optDouble("c", Double.NaN)
-            val volume = item.optDouble("v", 0.0)
-
-            if (
-                timestamp <= 0L ||
-                !open.isFinite() ||
-                !high.isFinite() ||
-                !low.isFinite() ||
-                !close.isFinite() ||
-                !volume.isFinite() ||
-                open <= 0.0 ||
-                high <= 0.0 ||
-                low <= 0.0 ||
-                close <= 0.0 ||
-                volume < 0.0 ||
-                high < low ||
-                high < maxOf(open, close) ||
-                low > minOf(open, close)
-            ) {
-                continue
-            }
-
-            val openTime = if (timestamp < 10_000_000_000L) {
-                if (timestamp > Long.MAX_VALUE / 1000L) {
-                    continue
-                }
-                timestamp * 1000L
-            } else {
-                timestamp
-            }
-
-            if (
-                openTime <= 0L ||
-                openTime > Long.MAX_VALUE - durationMillis
-            ) {
-                continue
-            }
-
-            // زمان شروع کندل باید روی مرز زمانی تایم‌فریم باشد.
-            // نقاط لحظه‌ای با زمان نامنظم وارد تحلیل نمی‌شوند.
-            if (
-                intervalMinutes != 0 &&
-                openTime % durationMillis != 0L
-            ) {
-                continue
-            }
-
-            val candle = Candle(
-                openTime = openTime,
-                open = open,
-                high = high,
-                low = low,
-                close = close,
-                volume = volume,
-                closeTime = openTime + durationMillis - 1L
-            )
-
-            if (isValidCandle(candle)) {
-                candles.add(candle)
-            }
+            if (intervalMinutes != 0 && openTime % durationMillis != 0L) continue
+            val candle = Candle(openTime, open, high, low, close, volume,
+                openTime + durationMillis - 1L)
+            if (isValidCandle(candle)) candles.add(candle)
         }
-
         currentCoroutineContext().ensureActive()
-
-        val sorted = candles
-            .distinctBy { it.openTime }
-            .sortedBy { it.openTime }
-
+        val sorted = candles.distinctBy { it.openTime }.sortedBy { it.openTime }
         if (sorted.isEmpty()) {
-            error("هیچ کندل معتبری برای انس دریافت نشد")
+            error("هیچ کندل معتبری از Twelve Data برای این تایم‌فریم دریافت نشد")
         }
-
-        val result = if (intervalMinutes == 240) {
-
-            sorted
-                .groupBy { it.openTime / 14_400_000L }
-                .values
-                .mapNotNull { group ->
-
-                    val ordered = group.sortedBy { it.openTime }
-
-                    if (ordered.size != 4) {
-                        return@mapNotNull null
-                    }
-
-                    val first = ordered.first()
-                    val last = ordered.last()
-
-                    val isComplete = ordered.zipWithNext()
-                        .all { (a, b) ->
-                            b.openTime - a.openTime == 3_600_000L
-                        }
-
-                    if (!isComplete) {
-                        return@mapNotNull null
-                    }
-
-                    val bucketStart =
-                        (first.openTime / 14_400_000L) *
-                            14_400_000L
-
-                    val aggregated = Candle(
-                        openTime = bucketStart,
-                        open = first.open,
-                        high = ordered.maxOf { it.high },
-                        low = ordered.minOf { it.low },
-                        close = last.close,
-                        volume = ordered.sumOf { it.volume },
-                        closeTime = bucketStart +
-                            14_400_000L - 1L
-                    )
-
-                    aggregated.takeIf { isValidCandle(it) }
-                }
-
-        } else {
-            sorted
-        }
-
-        currentCoroutineContext().ensureActive()
-
-        if (result.isEmpty()) {
-            error("کندل کامل برای تایم‌فریم انتخاب‌شده دریافت نشد")
-        }
-
         return CandleSeries(
             symbol = "XAUUSD",
-            interval = if (intervalMinutes == 0) {
-                "1d"
-            } else {
-                "${intervalMinutes}m"
-            },
-            candles = result,
-            sourceAsOfMillis = sourceAsOfMillis
+            interval = if (intervalMinutes == 0) "1d" else "${intervalMinutes}m",
+            candles = sorted,
+            sourceAsOfMillis = sorted.last().closeTime
         )
     }
 
