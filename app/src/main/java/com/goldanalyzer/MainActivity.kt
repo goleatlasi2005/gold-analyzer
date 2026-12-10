@@ -210,10 +210,12 @@ val markets = listOf(
     "انس جهانی طلا"  
 )  
 
-val timeframes = listOf(
-    "۱ دقیقه", "۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه",
-    "۱ ساعت", "۴ ساعت"
-)
+// تایم‌فریم یک‌دقیقه‌ای فقط برای مظنه است؛ سایر بازارها ساختار قبلی را حفظ می‌کنند.
+val timeframes = if (selectedMarket == "مظنه طلا") {
+    listOf("۱ دقیقه", "۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه", "۱ ساعت", "۴ ساعت")
+} else {
+    listOf("۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه", "۱ ساعت", "۴ ساعت", "روزانه")
+}
 
 val intervalMinutes = when (selectedTimeframe) {
     "۱ دقیقه" -> 1
@@ -222,8 +224,15 @@ val intervalMinutes = when (selectedTimeframe) {
     "۳۰ دقیقه" -> 30
     "۱ ساعت" -> 60
     "۴ ساعت" -> 240
-    else -> 0
-}  
+    "روزانه" -> 0
+    else -> 15
+}
+
+LaunchedEffect(selectedMarket) {
+    if (selectedTimeframe !in timeframes) {
+        selectedTimeframe = "۱۵ دقیقه"
+    }
+}
 
 // تنظیم حداقل کندل و میانگین بلندمدت متناسب با تایم‌فریم  
 val isHourlyTimeframe =  
@@ -1759,6 +1768,101 @@ quoteFresh = xauQuoteFresh,
                                     }
             }
 }
+if (selectedMarket != "طلای ۱۸ عیار") {
+    // سیگنال ترکیبی کوتاه‌مدت
+    ExpandableSection("سیگنال ترکیبی کوتاه‌مدت") {
+        when (selectedMarket) {
+            "صندوق طلای عیار" -> {
+                CombinedPeriodContent(
+                    period = shortTermCombined,
+                    loading = shortTermCombinedLoading,
+                    error = shortTermCombinedError,
+                    primaryTimeframeLabel = "۳۰ دقیقه",
+                    oneWayMarket = true,
+                    validateLivePrice = false,
+                    ayiarOrderBook = ayiarOrderBook,
+                    ayiarCurrentPrice = ayiarQuote?.currentPrice
+                )
+            }
+
+            "انس جهانی طلا" -> {
+                CombinedPeriodContent(
+                    period = xauShortTermCombined,
+                    loading = xauShortTermCombinedLoading,
+                    error = xauShortTermCombinedError,
+                    primaryTimeframeLabel = "۳۰ دقیقه",
+                    priceInUsd = true,
+                    livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
+                    quoteObservedAtMillis = xauQuoteObservedAtMillis,
+                    quoteFresh = xauQuoteFresh,
+                    validateCandleFreshness = true
+                )
+            }
+
+            else -> {
+                Text(
+                    "سیگنال ترکیبی این بازار هنوز فعال نشده است.",
+                    color = TextGray
+                )
+            }
+        }
+    }
+
+    // سیگنال ترکیبی میان‌مدت
+    ExpandableSection(
+        title = "سیگنال ترکیبی میان‌مدت",
+        onExpanded = {
+            if (selectedMarket == "صندوق طلای عیار" ||
+                selectedMarket == "انس جهانی طلا"
+            ) {
+                scope.launch {
+                    if (selectedMarket == "صندوق طلای عیار") {
+                        refreshMediumTermCombined()
+                    } else if (selectedMarket == "انس جهانی طلا") {
+                        refreshXauMediumTermCombined()
+                    }
+                }
+            }
+        }
+    ) {
+        when (selectedMarket) {
+            "صندوق طلای عیار" -> {
+                CombinedPeriodContent(
+                    period = mediumTermCombined,
+                    loading = mediumTermCombinedLoading,
+                    error = mediumTermCombinedError,
+                    primaryTimeframeLabel = "روزانه",
+                    oneWayMarket = true,
+                    validateLivePrice = false,
+                    ayiarOrderBook = ayiarOrderBook,
+                    ayiarCurrentPrice = ayiarQuote?.currentPrice
+                )
+            }
+
+            "انس جهانی طلا" -> {
+                CombinedPeriodContent(
+                    period = xauMediumTermCombined,
+                    loading = xauMediumTermCombinedLoading,
+                    error = xauMediumTermCombinedError,
+                    primaryTimeframeLabel = "روزانه",
+                    priceInUsd = true,
+                    livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
+                    quoteObservedAtMillis = xauQuoteObservedAtMillis,
+                    quoteFresh = xauQuoteFresh,
+                    validateCandleFreshness = true
+                )
+            }
+
+            else -> {
+                Text(
+                    "سیگنال ترکیبی این بازار هنوز فعال نشده است.",
+                    color = TextGray
+                )
+            }
+        }
+    }
+}
+
 if (selectedMarket != "طلای ۱۸ عیار") {
             ExpandableSection("تحلیل تکنیکال") {  
                 if (selectedMarket == "صندوق طلای عیار") {  
