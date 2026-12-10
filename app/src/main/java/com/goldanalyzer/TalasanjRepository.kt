@@ -16,7 +16,10 @@ data class TalasanjPrices(
     val mesghalChangePercent: Double?,
     val ounceChangePercent: Double?,
     val updatedAt: String,
-    val marketOpen: Boolean
+    val marketOpen: Boolean,
+    val usdToman: Long? = null,
+    val usdUpdatedAt: String? = null,
+    val usdChangePercent: Double? = null
 )
 
 class TalasanjRepository(
@@ -123,6 +126,7 @@ class TalasanjRepository(
                     "price"
                 )
 
+                val usdObject = prices.optJSONObject("usd")
                 TalasanjPrices(
                     gold18Toman = gold18,
                     mesghalToman = mesghal,
@@ -131,7 +135,10 @@ class TalasanjRepository(
                     mesghalChangePercent = readChangePercent(mesghalObject),
                     ounceChangePercent = readChangePercent(ounceObject),
                     updatedAt = root.optString("updated_at", ""),
-                    marketOpen = root.optBoolean("market_open", false)
+                    marketOpen = root.optBoolean("market_open", false),
+                    usdToman = usdObject?.let { runCatching { readPositiveLong(it, "price") }.getOrNull() },
+                    usdUpdatedAt = usdObject?.optString("updated_at")?.takeIf { it.isNotBlank() } ?: root.optString("updated_at", ""),
+                    usdChangePercent = usdObject?.let { readChangePercent(it) }
                 )
             }
         }
