@@ -1320,13 +1320,7 @@ Text(
             Text("قیمت طلاسنج دریافت نشد.", color = Red)
         }
 
-        Text(
-            text = "قیمت‌ها از طلاسنج",
-            color = Color(0xFF1565C0),
-            modifier = Modifier.clickable {
-                uriHandler.openUri("https://talasanj.info")
-            }
-        )
+
     }
 
     ExpandableSection(
@@ -3656,13 +3650,7 @@ val uriHandler = LocalUriHandler.current
         }
     }
     if (quote?.source == "Talasanj") {
-    Text(
-        text = "قیمت‌ها از طلاسنج",
-        color = DarkGold,
-        modifier = Modifier.clickable {
-            uriHandler.openUri("https://talasanj.info")
-        }
-    )
+        Text("منبع قیمت: طلاسنج", color = TextGray)
     }
 }
 @Composable
@@ -3791,9 +3779,13 @@ private fun DollarPriceContent(
         ChangePercentRow(quote.changePercent)
         Text("زمان ثبت قیمت: ${formatTehranTime(quote.observedAtMillis)}", color = TextGray)
         Text(if (quote.isFresh) "داده تازه است" else "هشدار: آخرین قیمت این منبع قدیمی است", color = if (quote.isFresh) Green else Red)
-        Text(if (selectedSource == "طلاسنج") "قیمت‌ها از طلاسنج" else "منبع قیمت: نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable {
-            uriHandler.openUri(if (selectedSource == "طلاسنج") "https://talasanj.info" else "https://nerkhara.com/dollar/")
-        })
+        if (selectedSource == "طلاسنج") {
+            Text("منبع قیمت: طلاسنج", color = TextGray)
+        } else {
+            Text("منبع قیمت: نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable {
+                uriHandler.openUri("https://nerkhara.com/dollar/")
+            })
+        }
     } else if (!loading) {
         Text(error ?: "قیمت دلار از منبع انتخاب‌شده دریافت نشد.", color = Red)
     } else {
