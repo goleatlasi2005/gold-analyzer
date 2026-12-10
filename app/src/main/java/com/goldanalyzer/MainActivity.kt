@@ -84,6 +84,10 @@ var mesghalQuote by remember {
 var mesghalPrices by remember {
     mutableStateOf<MesghalPrices?>(null)
 }
+var dollarQuotes by remember { mutableStateOf<DollarQuotes?>(null) }
+var selectedDollarSource by remember { mutableStateOf("طلاسنج") }
+var dollarLoading by remember { mutableStateOf(false) }
+var dollarError by remember { mutableStateOf<String?>(null) }
 var ayiarCandles by remember {  
     mutableStateOf<CandleSeries?>(null)  
 }  
@@ -195,6 +199,7 @@ val ayiarMarketRepository = remember {
 }
 val xauCandleRepository = remember { XauCandleRepository() }
 val mesghalRepository = remember { MesghalRepository() }
+val dollarRepository = remember { DollarRepository(talasanjRepository) }
 val mesghalCandleRepository = remember {
     DaryaGoldMazanehCandleRepository()
 }
@@ -207,7 +212,8 @@ val markets = listOf(
     "طلای ۱۸ عیار",  
     "صندوق طلای عیار",
     "مظنه طلا",
-    "انس جهانی طلا"  
+    "انس جهانی طلا",
+    "دلار"
 )  
 
 // تایم‌فریم یک‌دقیقه‌ای فقط برای مظنه است؛ سایر بازارها ساختار قبلی را حفظ می‌کنند.
@@ -487,6 +493,27 @@ suspend fun refreshXauSnapshot() {
     }
 }
 
+suspend fun refreshDollarPrice() {
+    dollarLoading = dollarQuotes?.hasAnyQuote() != true
+    dollarError = null
+    try {
+        val received = dollarRepository.getQuotes()
+        val previous = dollarQuotes
+        val merged = DollarQuotes(
+            talasanj = received.talasanj ?: previous?.talasanj,
+            nerkhAra = received.nerkhAra ?: previous?.nerkhAra
+        )
+        dollarQuotes = merged
+        if (!merged.hasAnyQuote()) dollarError = "قیمت دلار از طلاسنج و نرخ‌آرا دریافت نشد."
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        dollarError = e.message ?: "خطا در دریافت قیمت دلار"
+    } finally {
+        dollarLoading = false
+    }
+}
+
 suspend fun refreshSelectedMarket() {
     refreshMutex.withLock {
         priceError = null
@@ -494,6 +521,7 @@ suspend fun refreshSelectedMarket() {
         refreshStatus = null
 
         when (selectedMarket) {
+            "دلار" -> refreshDollarPrice()
             "انس جهانی طلا" -> {
                 priceLoading = true
                 try {
@@ -681,6 +709,12 @@ changePercent = talasanj.ounceChangePercent
                 }  
             }  
         }  
+        "دلار" -> {
+            while (true) {
+                refreshMutex.withLock { refreshDollarPrice() }
+                delay(60_000L)
+            }
+        }
         "مظنه طلا" -> {
             while (true) {
                 refreshMutex.withLock {
@@ -1031,7 +1065,7 @@ MaterialTheme {
                         modifier = Modifier.padding(15.dp),  
                         verticalAlignment = Alignment.CenterVertically  
                     ) {  
-                        Text("🪙", fontSize = 25.sp)  
+                        Text(if (market == "دلار") "💵" else "🪙", fontSize = 25.sp)
                         Spacer(Modifier.width(12.dp))  
                         Text(  
                             market,  
@@ -1049,7 +1083,7 @@ MaterialTheme {
                     }  
                 }  
             }  
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") {
     Text(
         "انتخاب تایم‌فریم",
         color = TextDark,
@@ -1157,7 +1191,16 @@ if (selectedMarket != "طلای ۱۸ عیار") {
 
                     HorizontalDivider(color = Color(0xFFEAEAEA))  
 
-                    when (selectedMarket) {  
+                    when (selectedMarket) {
+                        "دلار" -> {
+                            DollarPriceContent(
+                                quotes = dollarQuotes,
+                                selectedSource = selectedDollarSource,
+                                onSourceSelected = { selectedDollarSource = it },
+                                loading = dollarLoading,
+                                error = dollarError
+                            )
+                        }
                         "انس جهانی طلا" -> {                              SpotPriceSourceDrawer(
                                 quote = spotQuote,
                                 loading = priceLoading
@@ -1486,7 +1529,7 @@ else -> {
                 }  
             }
             
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") {
     ExpandableSection("نمودار قیمت") {
         when (selectedMarket) {
             "صندوق طلای عیار" -> {
@@ -1583,7 +1626,7 @@ if (selectedMarket != "طلای ۱۸ عیار") {
         }
     }
 }
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") {
             ExpandableSection("سیگنال معاملاتی") {  
                 when (selectedMarket) {  
                     "صندوق طلای عیار" -> {  
@@ -1768,7 +1811,7 @@ quoteFresh = xauQuoteFresh,
                                     }
             }
 }
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket == "صندوق طلای عیار" || selectedMarket == "انس جهانی طلا") {
     // سیگنال ترکیبی کوتاه‌مدت
     ExpandableSection("سیگنال ترکیبی کوتاه‌مدت") {
         when (selectedMarket) {
@@ -1863,7 +1906,7 @@ if (selectedMarket != "طلای ۱۸ عیار") {
     }
 }
 
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") {
             ExpandableSection("تحلیل تکنیکال") {  
                 if (selectedMarket == "صندوق طلای عیار") {  
                     Text(  
@@ -2165,7 +2208,7 @@ HorizontalDivider(color = Color(0xFFEAEAEA))
                 }
             }
 }
-if (selectedMarket != "طلای ۱۸ عیار") {
+if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") {
             // کشوی مستقل حمایت و مقاومت  
             ExpandableSection("حمایت و مقاومت") {  
                 if (selectedMarket == "مظنه طلا") {
@@ -3720,5 +3763,40 @@ private fun XauAnalysisPriceDrawer(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DollarPriceContent(
+    quotes: DollarQuotes?,
+    selectedSource: String,
+    onSourceSelected: (String) -> Unit,
+    loading: Boolean,
+    error: String?
+) {
+    val uriHandler = LocalUriHandler.current
+    val quote = quotes?.quoteFor(selectedSource)
+    Text("قیمت دلار بازار آزاد", color = TextGray)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("طلاسنج", "نرخ‌آرا").forEach { source ->
+            FilterChip(selected = selectedSource == source, onClick = { onSourceSelected(source) }, label = { Text(source) })
+        }
+    }
+    if (loading && quotes?.hasAnyQuote() != true) {
+        CircularProgressIndicator(color = DarkGold)
+        Text("در حال دریافت قیمت دلار...")
+    }
+    if (quote != null) {
+        Text(String.format(Locale.US, "%,d ریال", quote.priceToman * 10L), color = DarkGold, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+        ChangePercentRow(quote.changePercent)
+        Text("زمان ثبت قیمت: ${formatTehranTime(quote.observedAtMillis)}", color = TextGray)
+        Text(if (quote.isFresh) "داده تازه است" else "هشدار: آخرین قیمت این منبع قدیمی است", color = if (quote.isFresh) Green else Red)
+        Text(if (selectedSource == "طلاسنج") "قیمت‌ها از طلاسنج" else "منبع قیمت: نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable {
+            uriHandler.openUri(if (selectedSource == "طلاسنج") "https://talasanj.info" else "https://nerkhara.com/dollar/")
+        })
+    } else if (!loading) {
+        Text(error ?: "قیمت دلار از منبع انتخاب‌شده دریافت نشد.", color = Red)
+    } else {
+        Text("در حال دریافت آخرین قیمت از منبع انتخاب‌شده...", color = TextGray)
     }
 }
