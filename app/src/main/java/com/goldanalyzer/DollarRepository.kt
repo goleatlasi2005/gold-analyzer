@@ -44,12 +44,18 @@ class DollarRepository(
         if (observedAt <= 0L || observedAt > now + FUTURE_TOLERANCE_MILLIS) error("زمان ثبت قیمت دلار معتبر نیست.")
         return DollarQuote(price.toLong(), observedAt, providerFresh && now - observedAt <= MAX_AGE_MILLIS, changePercent?.takeIf { it.isFinite() })
     }
-    private suspend fun getTalasanjQuote(): DollarQuote? = try {
-        val prices = talasanjRepository.getPrices()
-        val price = prices.usdToman ?: return null
-        val timestamp = prices.usdUpdatedAt?.takeIf { it.isNotBlank() } ?: prices.updatedAt
-        buildQuote(price.toDouble(), parseUtcTimestamp(timestamp), changePercent = prices.usdChangePercent)
-    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    private suspend fun getTalasanjQuote(): DollarQuote? {
+        return try {
+            val prices = talasanjRepository.getPrices()
+            val price = prices.usdToman ?: return null
+            val timestamp = prices.usdUpdatedAt?.takeIf { it.isNotBlank() } ?: prices.updatedAt
+            buildQuote(price.toDouble(), parseUtcTimestamp(timestamp), changePercent = prices.usdChangePercent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private suspend fun getNerkhAraQuote(): DollarQuote? = try {
         withContext(Dispatchers.IO) {
