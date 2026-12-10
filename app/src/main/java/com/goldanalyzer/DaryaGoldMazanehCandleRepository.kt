@@ -43,22 +43,20 @@ class DaryaGoldMazanehCandleRepository(
         private const val PAGE_LIMIT = 1000
 
         private val SUPPORTED_INTERVALS =
-            setOf(5, 15, 30, 60, 240, 1440)
+            setOf(1, 5, 15, 30, 60, 240)
 
         private fun targetCandles(intervalMinutes: Int): Int =
             when (intervalMinutes) {
-                5, 15, 30 -> 300
+                1, 5, 15, 30 -> 300
                 60, 240 -> 180
-                1440 -> 220
                 else -> 200
             }
 
         private fun cacheDurationMillis(intervalMinutes: Int): Long =
             when (intervalMinutes) {
-                5, 15 -> 30_000L
+                1, 5, 15 -> 30_000L
                 30, 60 -> 60_000L
                 240 -> 3 * 60_000L
-                1440 -> 10 * 60_000L
                 else -> 30_000L
             }
     }
