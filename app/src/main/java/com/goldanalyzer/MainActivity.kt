@@ -1182,7 +1182,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                         fontWeight = FontWeight.Bold  
                     )  
 
-                    if (selectedMarket != "طلای ۱۸ عیار") {
+                    if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") {
     Text(
         "تایم‌فریم: $selectedTimeframe",
         color = TextGray
