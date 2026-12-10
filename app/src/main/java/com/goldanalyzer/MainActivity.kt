@@ -120,6 +120,15 @@ var xauAnalysisLoading by remember {
 var xauAnalysisError by remember {
     mutableStateOf<String?>(null)
 }
+var mesghalTimeframeAnalysis by remember {
+    mutableStateOf<TimeframeAnalysis?>(null)
+}
+var mesghalAnalysisLoading by remember {
+    mutableStateOf(false)
+}
+var mesghalAnalysisError by remember {
+    mutableStateOf<String?>(null)
+}
 var priceLoading by remember { mutableStateOf(false) }  
 var chartLoading by remember { mutableStateOf(false) }  
 var refreshing by remember { mutableStateOf(false) }  
@@ -186,6 +195,9 @@ val ayiarMarketRepository = remember {
 }
 val xauCandleRepository = remember { XauCandleRepository() }
 val mesghalRepository = remember { MesghalRepository() }
+val mesghalCandleRepository = remember {
+    DaryaGoldMazanehCandleRepository()
+}
 val refreshMutex = remember { Mutex() }  
 val combinedRefreshMutex = remember { Mutex() } 
 val xauSnapshotMutex = remember { Mutex() }
@@ -777,6 +789,31 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
             )
         }
     
+    } else if (selectedMarket == "مظنه طلا") {
+        while (true) {
+            mesghalAnalysisLoading = true
+            mesghalAnalysisError = null
+
+            try {
+                mesghalTimeframeAnalysis =
+                    TimeframeAnalysisStore.getAnalysis(
+                        repository = mesghalCandleRepository,
+                        intervalMinutes = intervalMinutes.takeIf { it > 0 }
+                    )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mesghalAnalysisError =
+                    e.message ?: "خطا در دریافت و تحلیل کندل‌های مظنه"
+                if (mesghalTimeframeAnalysis == null) {
+                    chartError = mesghalAnalysisError
+                }
+            } finally {
+                mesghalAnalysisLoading = false
+            }
+
+            delay(chartRefreshIntervalMillis(intervalMinutes))
+        }
     } else if (selectedMarket == "انس جهانی طلا") {
         // تحلیل انس پس از دریافت کندل در loadXauChart اجرا می‌شود.
         // برای جلوگیری از درخواست و تحلیل تکراری، حلقه مستقلی نداریم.
@@ -822,6 +859,18 @@ val activeXauTimeframeAnalysis =
     xauTimeframeAnalysis?.takeIf {
         it.intervalMinutes == intervalMinutes.takeIf { value -> value > 0 }
     }
+val activeMesghalTimeframeAnalysis =
+    mesghalTimeframeAnalysis?.takeIf {
+        it.intervalMinutes == intervalMinutes.takeIf { value -> value > 0 }
+    }
+val mesghalTradingSignal =
+    if (selectedMarket == "مظنه طلا") {
+        activeMesghalTimeframeAnalysis?.signal
+    } else {
+        null
+    }
+val completedMesghalCandles =
+    activeMesghalTimeframeAnalysis?.completedCandles.orEmpty()
 // سیگنال اختصاصی و ترکیبی هر دو از همین نتیجه تحلیل استفاده می‌کنند.  
 val tradingSignal = if (selectedMarket == "صندوق طلای عیار") {  
     activeTimeframeAnalysis?.signal  
@@ -868,6 +917,16 @@ val xauSupportResistanceLevels = remember(
 ) {
     if (selectedMarket == "انس جهانی طلا") {
         SupportResistanceEngine.analyze(completedXauCandles)
+    } else {
+        emptyList()
+    }
+}
+val mesghalSupportResistanceLevels = remember(
+    activeMesghalTimeframeAnalysis,
+    selectedMarket
+) {
+    if (selectedMarket == "مظنه طلا") {
+        SupportResistanceEngine.analyze(completedMesghalCandles)
     } else {
         emptyList()
     }
@@ -1448,6 +1507,36 @@ if (selectedMarket != "طلای ۱۸ عیار") {
                 }
             }
 
+            "مظنه طلا" -> {
+                val candles =
+                    activeMesghalTimeframeAnalysis?.series?.candles.orEmpty()
+
+                if (candles.isNotEmpty()) {
+                    Text(
+                        "منبع کندل: DaryaGold | قیمت‌ها در مقیاس خام منبع",
+                        color = TextGray,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "تعداد کندل‌ها: ${candles.size}",
+                        color = TextGray
+                    )
+                    CandlestickChart(
+                        candles = candles,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (mesghalAnalysisLoading) {
+                    CircularProgressIndicator(color = DarkGold)
+                    Text("در حال دریافت تاریخچه مظنه از DaryaGold...")
+                } else {
+                    Text(
+                        mesghalAnalysisError
+                            ?: "تاریخچه کندل مظنه برای نمایش دریافت نشده است.",
+                        color = Red
+                    )
+                }
+            }
+
             "انس جهانی طلا" -> {
                 val candles = xauCandles?.candles.orEmpty()
 
@@ -1542,7 +1631,59 @@ entryPriceNote = ayiarSignalPricing?.sourceNote
                         }  
                     }  
 
-                                        "انس جهانی طلا" -> {
+                                        "مظنه طلا" -> {
+                        when {
+                            mesghalAnalysisLoading &&
+                                activeMesghalTimeframeAnalysis == null -> {
+                                CircularProgressIndicator(color = DarkGold)
+                                Text("در حال دریافت کندل‌های مظنه و محاسبه سیگنال...")
+                            }
+
+                            activeMesghalTimeframeAnalysis == null &&
+                                mesghalAnalysisError != null -> {
+                                Text(mesghalAnalysisError!!, color = Red)
+                            }
+
+                            activeMesghalTimeframeAnalysis == null -> {
+                                Text(
+                                    "هنوز تاریخچه این تایم‌فریم مظنه دریافت نشده است.",
+                                    color = TextGray
+                                )
+                            }
+
+                            activeMesghalTimeframeAnalysis.completedCandles.size < requiredCandles -> {
+                                Text(
+                                    "برای محاسبه سیگنال حداقل $requiredCandles کندل کامل لازم است.",
+                                    color = TextGray
+                                )
+                                Text(
+                                    "تعداد کندل کامل فعلی: ${activeMesghalTimeframeAnalysis.completedCandles.size}",
+                                    color = DarkGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            mesghalTradingSignal == null -> {
+                                Text(
+                                    "داده‌های دریافتی برای محاسبه اندیکاتورها کافی یا معتبر نیستند.",
+                                    color = Red
+                                )
+                            }
+
+                            else -> {
+                                TradingSignalContent(
+                                    signal = mesghalTradingSignal,
+                                    candleCount = activeMesghalTimeframeAnalysis.completedCandles.size,
+                                    candleTime = activeMesghalTimeframeAnalysis.completedCandles.lastOrNull()?.closeTime,
+                                    oneWayMarket = false,
+                                    validateLivePrice = false,
+                                    priceUnitSuffix = "واحد خام DaryaGold"
+                                )
+                            }
+                        }
+                    }
+
+                    "انس جهانی طلا" -> {
                         when {
                             xauAnalysisLoading &&
                                 activeXauTimeframeAnalysis == null -> {
@@ -1770,7 +1911,116 @@ if (selectedMarket != "طلای ۱۸ عیار") {
                             "پس از دریافت حداقل $requiredCandles کندل کامل، تحلیل اندیکاتورها نمایش داده می‌شود.",  
                             color = TextGray  
                         )  
-                    }                  } else if (selectedMarket == "انس جهانی طلا") {
+                    }                  } else if (selectedMarket == "مظنه طلا") {
+                    val mesghalCloses =
+                        completedMesghalCandles.map { it.close }
+
+                    val mesghalRsi = remember(completedMesghalCandles) {
+                        TechnicalIndicators.rsi(mesghalCloses).lastOrNull()
+                    }
+                    val mesghalMacd = remember(completedMesghalCandles) {
+                        TechnicalIndicators.macd(mesghalCloses).lastOrNull()
+                    }
+                    val mesghalBollinger = remember(completedMesghalCandles) {
+                        TechnicalIndicators.bollingerBands(mesghalCloses).lastOrNull()
+                    }
+
+                    Text(
+                        "تایم‌فریم: $selectedTimeframe",
+                        color = DarkGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "منبع داده: DaryaGold | محاسبات روی مقیاس خام منبع",
+                        color = TextGray,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        "تعداد کندل‌های کامل: ${completedMesghalCandles.size}",
+                        color = TextGray
+                    )
+                    Text(
+                        "حداقل کندل موردنیاز: $requiredCandles",
+                        color = TextGray
+                    )
+                    Text(
+                        "میانگین بلندمدت: EMA${activeMesghalTimeframeAnalysis?.longEmaPeriod ?: longEmaPeriod}",
+                        color = TextGray
+                    )
+
+                    mesghalTradingSignal?.let { signal ->
+                        Text(
+                            "جهت روند: ${signal.trend}",
+                            color = TextDark,
+                            fontWeight = FontWeight.Bold
+                        )
+                        signal.adx?.let {
+                            Text(
+                                "ADX: ${String.format(Locale.US, "%.2f", it)}",
+                                color = TextDark
+                            )
+                        }
+                        Text(
+                            "ATR: ${String.format(Locale.US, "%,.2f", signal.atr)} واحد خام",
+                            color = TextDark
+                        )
+                    }
+
+                    HorizontalDivider(color = Color(0xFFEAEAEA))
+                    Text(
+                        "اندیکاتورهای تکنیکال",
+                        color = DarkGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "RSI (14): ${mesghalRsi?.let { String.format(Locale.US, "%.2f", it) } ?: "داده کافی نیست"}",
+                        color = TextDark
+                    )
+                    if (mesghalMacd != null) {
+                        Text(
+                            "MACD: ${String.format(Locale.US, "%.2f", mesghalMacd.macd)}",
+                            color = TextDark
+                        )
+                        Text(
+                            "خط سیگنال: ${String.format(Locale.US, "%.2f", mesghalMacd.signal)}",
+                            color = TextDark
+                        )
+                        Text(
+                            "هیستوگرام: ${String.format(Locale.US, "%.2f", mesghalMacd.histogram)}",
+                            color = TextDark
+                        )
+                    } else {
+                        Text("MACD: داده کافی نیست", color = TextGray)
+                    }
+                    if (mesghalBollinger != null) {
+                        Text(
+                            "باند بالایی بولینگر: ${String.format(Locale.US, "%,.2f", mesghalBollinger.upper)}",
+                            color = TextDark
+                        )
+                        Text(
+                            "باند میانی بولینگر: ${String.format(Locale.US, "%,.2f", mesghalBollinger.middle)}",
+                            color = TextDark
+                        )
+                        Text(
+                            "باند پایینی بولینگر: ${String.format(Locale.US, "%,.2f", mesghalBollinger.lower)}",
+                            color = TextDark
+                        )
+                    } else {
+                        Text("بولینگر: داده کافی نیست", color = TextGray)
+                    }
+
+                    mesghalTradingSignal?.let { signal ->
+                        HorizontalDivider(color = Color(0xFFEAEAEA))
+                        Text(
+                            "دلایل تحلیل:",
+                            color = DarkGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                        signal.reasons.forEach { reason ->
+                            Text("• $reason", color = TextGray)
+                        }
+                    }
+                } else if (selectedMarket == "انس جهانی طلا") {
                     val xauCloses = completedXauCandles.map { it.close }
 
 val xauRsi = remember(completedXauCandles) {
@@ -1904,7 +2154,76 @@ HorizontalDivider(color = Color(0xFFEAEAEA))
 if (selectedMarket != "طلای ۱۸ عیار") {
             // کشوی مستقل حمایت و مقاومت  
             ExpandableSection("حمایت و مقاومت") {  
-                if (selectedMarket == "انس جهانی طلا") {
+                if (selectedMarket == "مظنه طلا") {
+                    if (completedMesghalCandles.size < 60) {
+                        Text(
+                            "برای محاسبه حمایت و مقاومت مظنه حداقل ۶۰ کندل کامل لازم است.",
+                            color = TextGray
+                        )
+                        Text(
+                            "تعداد کندل کامل فعلی: ${completedMesghalCandles.size}",
+                            color = DarkGold
+                        )
+                    } else if (mesghalSupportResistanceLevels.isEmpty()) {
+                        Text(
+                            "در داده‌های فعلی سطح معتبر حمایت یا مقاومت مظنه پیدا نشد.",
+                            color = TextGray
+                        )
+                    } else {
+                        Text(
+                            "قیمت مبنا: ${String.format(Locale.US, "%,.2f", completedMesghalCandles.last().close)} واحد خام DaryaGold",
+                            color = TextDark,
+                            fontWeight = FontWeight.Bold
+                        )
+                        HorizontalDivider(color = Color(0xFFEAEAEA))
+                        Text(
+                            "سطوح استاتیک",
+                            color = DarkGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        val mesghalStaticLevels =
+                            mesghalSupportResistanceLevels.filter {
+                                it.kind == "استاتیک"
+                            }
+                        if (mesghalStaticLevels.isEmpty()) {
+                            Text("سطح استاتیک نزدیک و معتبری پیدا نشد.", color = TextGray)
+                        } else {
+                            mesghalStaticLevels.forEach { level ->
+                                SupportResistanceRow(
+                                    level,
+                                    priceUnitSuffix = "واحد خام DaryaGold"
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = Color(0xFFEAEAEA))
+                        Text(
+                            "سطوح داینامیک",
+                            color = DarkGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        val mesghalDynamicLevels =
+                            mesghalSupportResistanceLevels.filter {
+                                it.kind == "داینامیک"
+                            }
+                        if (mesghalDynamicLevels.isEmpty()) {
+                            Text("سطح داینامیک در دسترس نیست.", color = TextGray)
+                        } else {
+                            mesghalDynamicLevels.forEach { level ->
+                                SupportResistanceRow(
+                                    level,
+                                    priceUnitSuffix = "واحد خام DaryaGold"
+                                )
+                            }
+                        }
+                        Text(
+                            "تاریخچه DaryaGold بدون تبدیل واحد تحلیل می‌شود؛ ضریب تبدیل قیمت زنده در این محاسبات دخالت ندارد.",
+                            color = TextGray,
+                            fontSize = 11.sp
+                        )
+                    }
+                } else if (selectedMarket == "انس جهانی طلا") {
     if (completedXauCandles.size < 60) {
         Text(
             "برای محاسبه حمایت و مقاومت انس حداقل ۶۰ کندل کامل لازم است.",
@@ -2290,7 +2609,8 @@ private fun CombinedPeriodContent(
 @Composable
 private fun SupportResistanceRow(
     level: SupportResistanceLevel,
-    priceInUsd: Boolean = false
+    priceInUsd: Boolean = false,
+    priceUnitSuffix: String? = null
 ) {
 val isSupport = level.side == LevelSide.SUPPORT
 val levelColor = if (isSupport) Green else Red
@@ -2328,10 +2648,11 @@ Card(
         }  
 
         Text(
-    if (priceInUsd) {
-        String.format(Locale.US, "%,.2f USD", level.price)
-    } else {
-        formatRial(level.price)
+    when {
+        priceInUsd -> String.format(Locale.US, "%,.2f USD", level.price)
+        priceUnitSuffix != null ->
+            "${String.format(Locale.US, "%,.2f", level.price)} $priceUnitSuffix"
+        else -> formatRial(level.price)
     },
     color = TextDark,
     fontWeight = FontWeight.Bold,
@@ -2374,6 +2695,7 @@ private fun TradingSignalContent(
     candleTime: Long?,
     oneWayMarket: Boolean = false,
     priceInUsd: Boolean = false,
+    priceUnitSuffix: String? = null,
     showRiskLevels: Boolean = true,
     livePrice: Double? = null,
     quoteObservedAtMillis: Long? = null,
@@ -2385,10 +2707,11 @@ private fun TradingSignalContent(
     signalLifecycleKey: String? = null
 ) {
     val formatPrice: (Double) -> String = { value ->
-        if (priceInUsd) {
-            String.format(Locale.US, "%,.2f USD", value)
-        } else {
-            formatRial(value)
+        when {
+            priceInUsd -> String.format(Locale.US, "%,.2f USD", value)
+            priceUnitSuffix != null ->
+                "${String.format(Locale.US, "%,.2f", value)} $priceUnitSuffix"
+            else -> formatRial(value)
         }
     }
 
