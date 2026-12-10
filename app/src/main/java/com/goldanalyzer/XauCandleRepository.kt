@@ -212,8 +212,20 @@ class XauCandleRepository(
             if (i % 100 == 0) currentCoroutineContext().ensureActive()
             val item = values.optJSONObject(i) ?: continue
             val openTime = runCatching {
-                LocalDateTime.parse(item.optString("datetime"), formatter)
-                    .toInstant(ZoneOffset.UTC).toEpochMilli()
+                val dateTime = item.optString("datetime")
+                if (intervalMinutes == 0) {
+                    // Twelve Data برای کندل روزانه فقط تاریخ YYYY-MM-DD می‌فرستد.
+                    java.time.LocalDate.parse(
+                        dateTime,
+                        DateTimeFormatter.ISO_LOCAL_DATE
+                    ).atStartOfDay()
+                        .toInstant(ZoneOffset.UTC)
+                        .toEpochMilli()
+                } else {
+                    LocalDateTime.parse(dateTime, formatter)
+                        .toInstant(ZoneOffset.UTC)
+                        .toEpochMilli()
+                }
             }.getOrNull() ?: continue
             val open = item.optDouble("open", Double.NaN)
             val high = item.optDouble("high", Double.NaN)
@@ -240,7 +252,8 @@ class XauCandleRepository(
             symbol = "XAUUSD",
             interval = if (intervalMinutes == 0) "1d" else "${intervalMinutes}m",
             candles = sorted,
-            sourceAsOfMillis = sorted.last().closeTime
+            // زمان دریافت پاسخ، زمان تازگی منبع است؛ نه زمان بسته‌شدن کندل جاری.
+            sourceAsOfMillis = System.currentTimeMillis()
         )
     }
 
