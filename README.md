@@ -11,3 +11,5 @@ Android application for gold market price tracking and technical analysis.
 - Technical analysis and trading signals
 - Multiple timeframes
 - Offline-friendly interface
+
+<a href="https://talasanj.info">قیمت‌ها از طلاسنج</a>
