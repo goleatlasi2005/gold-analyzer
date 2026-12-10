@@ -210,18 +210,19 @@ val markets = listOf(
     "انس جهانی طلا"  
 )  
 
-val timeframes = listOf(  
-    "۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه",  
-    "۱ ساعت", "۴ ساعت", "روزانه"  
-)  
+val timeframes = listOf(
+    "۱ دقیقه", "۵ دقیقه", "۱۵ دقیقه", "۳۰ دقیقه",
+    "۱ ساعت", "۴ ساعت"
+)
 
-val intervalMinutes = when (selectedTimeframe) {  
-    "۵ دقیقه" -> 5  
-    "۱۵ دقیقه" -> 15  
-    "۳۰ دقیقه" -> 30  
-    "۱ ساعت" -> 60  
-    "۴ ساعت" -> 240  
-    else -> 0  
+val intervalMinutes = when (selectedTimeframe) {
+    "۱ دقیقه" -> 1
+    "۵ دقیقه" -> 5
+    "۱۵ دقیقه" -> 15
+    "۳۰ دقیقه" -> 30
+    "۱ ساعت" -> 60
+    "۴ ساعت" -> 240
+    else -> 0
 }  
 
 // تنظیم حداقل کندل و میانگین بلندمدت متناسب با تایم‌فریم  
@@ -3022,12 +3023,12 @@ Card(
 
 private fun timeframeIntervalMinutes(label: String): Int? {
     return when (label) {
+        "۱ دقیقه" -> 1
         "۵ دقیقه" -> 5
         "۱۵ دقیقه" -> 15
         "۳۰ دقیقه" -> 30
         "۱ ساعت" -> 60
         "۴ ساعت" -> 240
-        "روزانه" -> 0
         else -> null
     }
 }
