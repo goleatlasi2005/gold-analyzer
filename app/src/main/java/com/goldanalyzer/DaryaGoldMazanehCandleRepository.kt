@@ -126,7 +126,7 @@ class DaryaGoldMazanehCandleRepository(
         var toTimestamp = System.currentTimeMillis() / 1000L
         var previousOldestTimestamp: Long? = null
 
-        repeat(MAX_PAGES) {
+        for (pageIndex in 0 until MAX_PAGES) {
             currentCoroutineContext().ensureActive()
 
             val page = requestPage(
@@ -136,7 +136,7 @@ class DaryaGoldMazanehCandleRepository(
             )
 
             if (page.isEmpty()) {
-                return@repeat
+                break
             }
 
             val oldestTimestamp = page.minOf { it.openTime / 1000L }
@@ -147,7 +147,7 @@ class DaryaGoldMazanehCandleRepository(
                 previousOldestTimestamp != null &&
                 oldestTimestamp >= previousOldestTimestamp
             ) {
-                return@repeat
+                break
             }
 
             page.forEach { candle ->
@@ -155,13 +155,13 @@ class DaryaGoldMazanehCandleRepository(
             }
 
             if (candlesByTime.size >= targetCount) {
-                return@repeat
+                break
             }
 
             previousOldestTimestamp = oldestTimestamp
 
             if (oldestTimestamp <= 1L) {
-                return@repeat
+                break
             }
 
             // Move the next page strictly before the oldest candle received.
