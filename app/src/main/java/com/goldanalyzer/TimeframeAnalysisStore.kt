@@ -246,6 +246,13 @@ object TimeframeAnalysisStore {
 
         return when (intervalMinutes) {
 
+            1 -> TimeframeConfig(
+                label = "۱ دقیقه",
+                weightPercent = 10,
+                minimumCandles = 200,
+                longEmaPeriod = 200
+            )
+
             5 -> TimeframeConfig(
                 label = "۵ دقیقه",
                 weightPercent = 15,
