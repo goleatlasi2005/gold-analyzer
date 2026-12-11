@@ -738,8 +738,22 @@ LaunchedEffect(selectedMarket, selectedTimeframe, appInForeground) {
     if (selectedMarket == "انس جهانی طلا" && appInForeground) {
         while (true) {
             refreshXauSnapshot(forceRefresh = false)
-            // همه تایم‌فریم‌ها بررسی می‌شوند، اما فقط تایم‌فریم موعدرسیده درخواست شبکه می‌فرستد.
-            delay(delayUntilNextCandleCloseMillis(5))
+
+            val snapshotFailed =
+                chartError != null ||
+                xauAnalysisError != null ||
+                xauShortTermCombinedError != null ||
+                xauMediumTermCombinedError != null
+
+            // در صورت خطای دریافت، پس از ۳۰ ثانیه دوباره تلاش کن؛
+            // در حالت عادی زمان‌بندی بر اساس بسته‌شدن کندل باقی می‌ماند.
+            delay(
+                if (snapshotFailed) {
+                    30_000L
+                } else {
+                    delayUntilNextCandleCloseMillis(5)
+                }
+            )
         }
     }
 }
