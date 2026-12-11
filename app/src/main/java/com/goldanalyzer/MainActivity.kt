@@ -223,6 +223,11 @@ DisposableEffect(lifecycleOwner) {
     } else {
         val observer = LifecycleEventObserver { _, event ->
             appInForeground = event.targetState.isAtLeast(Lifecycle.State.RESUMED)
+            if (!appInForeground) {
+                scope.launch {
+                    xauCandleRepository.cancelPendingRequests()
+                }
+            }
         }
         lifecycle.addObserver(observer)
         appInForeground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
