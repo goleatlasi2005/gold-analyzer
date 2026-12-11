@@ -22,6 +22,7 @@ import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
@@ -39,6 +40,32 @@ class XauCandleRepository(
     )
 
     private val cacheMutex = Mutex()
+    private val requestRateMutex = Mutex()
+    private val requestStartTimes = ArrayDeque<Long>()
+
+    // Twelve Data Basic: حداکثر ۸ درخواست در هر ۶۰ ثانیه.
+    private suspend fun awaitRequestRateSlot() {
+        requestRateMutex.withLock {
+            while (true) {
+                val now = System.currentTimeMillis()
+                while (
+                    requestStartTimes.isNotEmpty() &&
+                    now - requestStartTimes.peekFirst() >= 60_000L
+                ) {
+                    requestStartTimes.removeFirst()
+                }
+
+                if (requestStartTimes.size < 8) {
+                    requestStartTimes.addLast(now)
+                    return@withLock
+                }
+
+                val waitMillis =
+                    60_000L - (now - requestStartTimes.peekFirst()) + 100L
+                delay(waitMillis.coerceAtLeast(100L))
+            }
+        }
+    }
     private val cache = mutableMapOf<Int, CacheEntry>()
     private val inFlight = mutableMapOf<Int, Deferred<CandleSeries>>()
 
@@ -199,6 +226,8 @@ class XauCandleRepository(
         var lastError: IOException? = null
 
         for (attempt in 0..1) {
+            currentCoroutineContext().ensureActive()
+            awaitRequestRateSlot()
             currentCoroutineContext().ensureActive()
             try {
                 httpClient.newCall(request).execute().use { response ->
