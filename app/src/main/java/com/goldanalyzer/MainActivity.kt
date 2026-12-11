@@ -3639,7 +3639,17 @@ val uriHandler = LocalUriHandler.current
 
                     ChangePercentRow(q.changePercent)
 
-                    Text("منبع: ${q.source}", color = TextGray)
+                    if (q.source.equals("Talasanj", ignoreCase = true)) {
+                        Text(
+                            "منبع قیمت: طلاسنج",
+                            color = Color(0xFF1565C0),
+                            modifier = Modifier.clickable {
+                                uriHandler.openUri("https://talasanj.info")
+                            }
+                        )
+                    } else {
+                        Text("منبع قیمت: ${q.source}", color = TextGray)
+                    }
 
                     Text(
                         "زمان قیمت: ${formatTehranTime(q.observedAtMillis)}",
