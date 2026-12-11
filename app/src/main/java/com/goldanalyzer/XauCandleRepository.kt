@@ -21,6 +21,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
@@ -297,36 +298,49 @@ class XauCandleRepository(
         for (i in 0 until values.length()) {
             if (i % 100 == 0) currentCoroutineContext().ensureActive()
             val item = values.optJSONObject(i) ?: continue
-            val openTime = runCatching {
-                val dateTime = item.optString("datetime")
-                if (intervalMinutes == 0) {
-                    // Twelve Data برای کندل روزانه فقط تاریخ YYYY-MM-DD می‌فرستد.
+            // Twelve Data's XAU/USD commodity daily bars use Australia/Sydney
+            // exchange dates. The timezone parameter is ignored for 1day candles.
+            val dailyDate = if (intervalMinutes == 0) {
+                runCatching {
                     java.time.LocalDate.parse(
-                        dateTime,
+                        item.optString("datetime"),
                         DateTimeFormatter.ISO_LOCAL_DATE
-                    ).atStartOfDay()
-                        .toInstant(ZoneOffset.UTC)
-                        .toEpochMilli()
+                    )
+                }.getOrNull() ?: continue
+            } else {
+                null
+            }
+            val exchangeZone = ZoneId.of("Australia/Sydney")
+            val openTime = runCatching {
+                if (dailyDate != null) {
+                    dailyDate.atStartOfDay(exchangeZone).toInstant().toEpochMilli()
                 } else {
-                    LocalDateTime.parse(dateTime, formatter)
+                    LocalDateTime.parse(item.optString("datetime"), formatter)
                         .toInstant(ZoneOffset.UTC)
                         .toEpochMilli()
                 }
             }.getOrNull() ?: continue
+            val closeTime = if (dailyDate != null) {
+                dailyDate.plusDays(1).atStartOfDay(exchangeZone)
+                    .toInstant().toEpochMilli() - 1L
+            } else {
+                if (openTime > Long.MAX_VALUE - durationMillis) continue
+                openTime + durationMillis - 1L
+            }
+
             val open = item.optDouble("open", Double.NaN)
             val high = item.optDouble("high", Double.NaN)
             val low = item.optDouble("low", Double.NaN)
             val close = item.optDouble("close", Double.NaN)
             val volume = item.optDouble("volume", 0.0)
-            if (openTime <= 0L || openTime > Long.MAX_VALUE - durationMillis ||
+            if (openTime <= 0L || closeTime <= openTime ||
                 !open.isFinite() || !high.isFinite() || !low.isFinite() ||
                 !close.isFinite() || !volume.isFinite() || open <= 0.0 ||
                 high <= 0.0 || low <= 0.0 || close <= 0.0 || volume < 0.0 ||
                 high < low || high < maxOf(open, close) || low > minOf(open, close)) continue
 
             if (intervalMinutes != 0 && openTime % durationMillis != 0L) continue
-            val candle = Candle(openTime, open, high, low, close, volume,
-                openTime + durationMillis - 1L)
+            val candle = Candle(openTime, open, high, low, close, volume, closeTime)
             if (isValidCandle(candle)) candles.add(candle)
         }
         currentCoroutineContext().ensureActive()
