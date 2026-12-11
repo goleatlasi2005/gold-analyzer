@@ -3527,6 +3527,8 @@ private fun SpotPriceSourceDrawer(
                     )
                 } ?: if (!loading) {
                     Text("قیمت از این منبع دریافت نشده است.", color = Red)
+                } else {
+                    Unit
                 }
             }
         }
