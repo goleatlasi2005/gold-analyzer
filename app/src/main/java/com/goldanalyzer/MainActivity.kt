@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -210,7 +210,7 @@ val refreshMutex = remember { Mutex() }
 val combinedRefreshMutex = remember { Mutex() } 
 val xauSnapshotMutex = remember { Mutex() }
 val scope = rememberCoroutineScope()
-val lifecycleOwner = LocalContext.current as? LifecycleOwner
+val lifecycleOwner = LocalLifecycleOwner.current
 var appInForeground by remember(lifecycleOwner) {
     mutableStateOf(
         lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
