@@ -67,9 +67,12 @@ var selectedTimeframe by remember {
     mutableStateOf("۱۵ دقیقه")  
 }  
 
-var spotQuote by remember {  
-    mutableStateOf<GoldSpotQuote?>(null)  
-} 
+var spotQuote by remember {
+    mutableStateOf<GoldSpotQuote?>(null)
+}
+var xausSpotQuote by remember {
+    mutableStateOf<GoldSpotQuote?>(null)
+}
 
 var ayiarQuote by remember {  
     mutableStateOf<AyiarQuote?>(null)  
@@ -550,190 +553,14 @@ suspend fun refreshSelectedMarket() {
             "دلار" -> refreshDollarPrice()
             "انس جهانی طلا" -> {
                 priceLoading = true
-                try {
-                    val talasanj = talasanjRepository.getPrices()
-                    val observedAt =
-                        Instant.parse(talasanj.updatedAt).toEpochMilli()
-                    val ageSeconds =
-                        ((System.currentTimeMillis() - observedAt) / 1000L)
-                            .coerceAtLeast(0L)
+                val errors = mutableListOf<String>()
 
-                    spotQuote = GoldSpotQuote(
-                        priceUsdPerTroyOunce = talasanj.ounceUsd,
-                        source = "Talasanj",
-                        observedAtMillis = observedAt,
-                        ageSeconds = ageSeconds,
-                        isFresh = ageSeconds <= 180L,
-                        previousDailyCloseUsd = spotQuote?.previousDailyCloseUsd,
-                        changePercent = talasanj.ounceChangePercent
-                    )
-
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-
-                    try {
-                        spotQuote = goldRepository.getXauUsdSpot()
-                        priceError =
-                            "دریافت از طلاسنج ناموفق بود؛ قیمت از منبع پشتیبان دریافت شد."
-                    } catch (fallbackError: CancellationException) {
-                        throw fallbackError
-                    } catch (fallbackError: Exception) {
-                        priceError =
-                            fallbackError.message
-                                ?: e.message
-                                ?: "خطا در دریافت قیمت انس"
-                  }
-                } finally {
-                    priceLoading = false
-                }
-
-            }
-            "صندوق طلای عیار" -> {
-                priceLoading = true
-                try {
-                    loadAyiarPrice()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    priceError =
-                        e.message ?: "خطا در دریافت قیمت عیار"
-                } finally {
-                    priceLoading = false
-                }
-
-                loadAyiarChart()
-            }
-
-            "مظنه طلا" -> {
-                priceLoading = true
-                try {
-                    mesghalPrices = mesghalRepository.getLivePrices()
-                    val availableQuotes = listOf(
-    mesghalPrices?.talasanj,
-    mesghalPrices?.tgju,
-    mesghalPrices?.nerkhAra
-).filterNotNull()
-
-mesghalQuote = availableQuotes.firstOrNull { it.isFresh }
-    ?: availableQuotes.firstOrNull()
-
-priceError = when {
-    mesghalQuote == null ->
-        "قیمت مظنه از هیچ‌یک از منابع دریافت نشد."
-    !mesghalQuote!!.isFresh ->
-        "هشدار: آخرین قیمت مظنه قدیمی است."
-    else -> null
-}
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    priceError =
-                        e.message ?: "خطا در دریافت قیمت مظنه"
-                } finally {
-                    priceLoading = false
-                }
-            }
-
-            else -> {
-                tgjuPanelRefreshKey++
-                priceError = null
-            }
-        }
-    }
-}
-// به‌روزرسانی قیمت مستقل از نمودار  
-LaunchedEffect(selectedMarket) {  
-    priceError = null  
-
-    when (selectedMarket) {  
-        "انس جهانی طلا" -> {
-            // حلقه مستقل انس در LaunchedEffect وابسته به وضعیت برنامه اجرا می‌شود.
-        }  
-
-        "صندوق طلای عیار" -> {  
-            while (true) {  
-                if (isAyiarMarketOpen()) {  
-                    refreshMutex.withLock {  
-                        priceLoading = ayiarQuote == null  
-                        try {
-    loadAyiarPrice()
-    ayiarOrderBook = ayiarRepository.getOrderBook()
-    priceError = null
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {  
-                            priceError =  
-                                e.message ?: "خطا در دریافت قیمت عیار"  
-                        } finally {  
-                            priceLoading = false  
-                        }  
-                    }  
-                    delay(10_000L)  
-                } else {  
-                    delay(60_000L)  
-                }  
-            }  
-        }  
-        "دلار" -> {
-            while (true) {
-                refreshMutex.withLock { refreshDollarPrice() }
-                delay(60_000L)
-            }
-        }
-        "مظنه طلا" -> {
-            while (true) {
-                refreshMutex.withLock {
-                    priceLoading = mesghalQuote == null
-                    try {
-                        mesghalPrices = mesghalRepository.getLivePrices()
-val availableQuotes = listOf(
-    mesghalPrices?.talasanj,
-    mesghalPrices?.tgju,
-    mesghalPrices?.nerkhAra
-).filterNotNull()
-
-mesghalQuote = availableQuotes.firstOrNull { it.isFresh }
-    ?: availableQuotes.firstOrNull()
-
-priceError = when {
-    mesghalQuote == null ->
-        "قیمت مظنه از هیچ‌یک از منابع دریافت نشد."
-    !mesghalQuote!!.isFresh ->
-        "هشدار: آخرین قیمت مظنه قدیمی است."
-    else -> null
-}
-
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        priceError = e.message ?: "خطا در دریافت قیمت مظنه"
-                    } finally {
-                        priceLoading = false
-                    }
-                }
-                delay(60_000L)
-            }
-        }
-        else -> {
-    // پنل TGJU دریافت و به‌روزرسانی قیمت را مستقلاً انجام می‌دهد.
-    priceError = null
-        }
-    }
-}
-
-// قیمت لحظه‌ای انس؛ این حلقه هنگام خروج برنامه از وضعیت RESUMED لغو می‌شود.
-LaunchedEffect(selectedMarket, appInForeground) {
-    if (selectedMarket == "انس جهانی طلا" && appInForeground) {
-        while (true) {
-            refreshMutex.withLock {
-                priceLoading = spotQuote == null
                 try {
                     val talasanj = talasanjRepository.getPrices()
                     val observedAt = Instant.parse(talasanj.updatedAt).toEpochMilli()
                     val now = System.currentTimeMillis()
                     if (observedAt <= 0L || observedAt > now + 60_000L) {
-                        error("زمان ثبت قیمت انس معتبر نیست.")
+                        error("زمان ثبت قیمت طلاسنج معتبر نیست.")
                     }
                     val ageSeconds = ((now - observedAt) / 1000L).coerceAtLeast(0L)
                     spotQuote = GoldSpotQuote(
@@ -745,25 +572,71 @@ LaunchedEffect(selectedMarket, appInForeground) {
                         previousDailyCloseUsd = spotQuote?.previousDailyCloseUsd,
                         changePercent = talasanj.ounceChangePercent
                     )
-                    // اعتبار قیمت زنده سیگنال فقط از طلاسنج می‌آید، نه XAUS.
-
-                    priceError = null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-
-                    try {
-                        // XAUS فقط fallback نمایشی قیمت است و وارد اعتبارسنجی سیگنال نمی‌شود.
-                        spotQuote = goldRepository.getXauUsdSpot()
-                        priceError = "طلاسنج در دسترس نیست؛ قیمت نمایشی از منبع پشتیبان دریافت شد."
-                    } catch (fallbackError: CancellationException) {
-                        throw fallbackError
-                    } catch (fallbackError: Exception) {
-                        priceError = fallbackError.message ?: e.message ?: "خطا در دریافت قیمت انس"
-                    }
-                } finally {
-                    priceLoading = false
+                    errors += "طلاسنج: ${e.message ?: "دریافت نشد"}"
                 }
+
+                try {
+                    xausSpotQuote = goldRepository.getXauUsdSpot()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors += "XAUS: ${e.message ?: "دریافت نشد"}"
+                }
+
+                priceError = errors.takeIf { it.isNotEmpty() }?.joinToString(" | ")
+                if (spotQuote == null && xausSpotQuote == null && priceError == null) {
+                    priceError = "قیمت انس از هیچ‌یک از منابع دریافت نشد."
+                }
+                priceLoading = false
+            }
+        }
+    }
+}
+
+// دریافت مستقل قیمت‌های نمایشی طلاسنج و XAUS؛ هیچ‌کدام به تحلیل Twelve Data متصل نیستند.
+LaunchedEffect(selectedMarket, appInForeground) {
+    if (selectedMarket == "انس جهانی طلا" && appInForeground) {
+        while (true) {
+            refreshMutex.withLock {
+                priceLoading = spotQuote == null && xausSpotQuote == null
+                val errors = mutableListOf<String>()
+
+                try {
+                    val talasanj = talasanjRepository.getPrices()
+                    val observedAt = Instant.parse(talasanj.updatedAt).toEpochMilli()
+                    val now = System.currentTimeMillis()
+                    if (observedAt <= 0L || observedAt > now + 60_000L) {
+                        error("زمان ثبت قیمت طلاسنج معتبر نیست.")
+                    }
+                    val ageSeconds = ((now - observedAt) / 1000L).coerceAtLeast(0L)
+                    spotQuote = GoldSpotQuote(
+                        priceUsdPerTroyOunce = talasanj.ounceUsd,
+                        source = "Talasanj",
+                        observedAtMillis = observedAt,
+                        ageSeconds = ageSeconds,
+                        isFresh = observedAt <= now && ageSeconds <= 180L,
+                        previousDailyCloseUsd = spotQuote?.previousDailyCloseUsd,
+                        changePercent = talasanj.ounceChangePercent
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors += "طلاسنج: ${e.message ?: "دریافت نشد"}"
+                }
+
+                try {
+                    xausSpotQuote = goldRepository.getXauUsdSpot()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors += "XAUS: ${e.message ?: "دریافت نشد"}"
+                }
+
+                priceError = errors.takeIf { it.isNotEmpty() }?.joinToString(" | ")
+                priceLoading = false
             }
             delay(60_000L)
         }
@@ -1206,13 +1079,23 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                                 error = dollarError
                             )
                         }
-                        "انس جهانی طلا" -> {                              SpotPriceSourceDrawer(
+                        "انس جهانی طلا" -> {
+                            SpotPriceSourceDrawer(
+                                sourceName = "طلاسنج",
                                 quote = spotQuote,
-                                loading = priceLoading
+                                loading = priceLoading,
+                                sourceUrl = "https://talasanj.info"
+                            )
+
+                            SpotPriceSourceDrawer(
+                                sourceName = "XAUS",
+                                quote = xausSpotQuote,
+                                loading = priceLoading,
+                                sourceUrl = "https://xaus.com"
                             )
 
                             Mt5SourceDrawer()
-                        }  
+                        }
 
                         "صندوق طلای عیار" -> {  
                             if (priceLoading && ayiarQuote == null) {  
@@ -3569,18 +3452,19 @@ return "$date ${formatter.format(Date(timestamp))}"
 }
 @Composable
 private fun SpotPriceSourceDrawer(
+    sourceName: String,
     quote: GoldSpotQuote?,
-    loading: Boolean
+    loading: Boolean,
+    sourceUrl: String
 ) {
     var expanded by remember { mutableStateOf(true) }
-val uriHandler = LocalUriHandler.current
+    val uriHandler = LocalUriHandler.current
+
     Card(
         onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        ),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(1.dp, Color(0xFFE9DFCA))
     ) {
         Column(
@@ -3594,17 +3478,16 @@ val uriHandler = LocalUriHandler.current
             ) {
                 Column {
                     Text(
-                        "منبع اصلی: طلاسنج",
+                        "منبع مستقل قیمت: $sourceName",
                         color = TextDark,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "قیمت اصلی انس جهانی",
+                        "فقط نمایش قیمت؛ مستقل از تحلیل و سیگنال",
                         color = TextGray,
                         fontSize = 12.sp
                     )
                 }
-
                 Text(
                     if (expanded) "⌃" else "⌄",
                     color = DarkGold,
@@ -3617,64 +3500,39 @@ val uriHandler = LocalUriHandler.current
 
                 if (loading && quote == null) {
                     CircularProgressIndicator(color = DarkGold)
-                    Text("در حال دریافت قیمت...")
+                    Text("در حال دریافت قیمت از $sourceName...")
                 }
 
                 quote?.let { q ->
+                    Text("قیمت هر اونس به دلار", color = TextGray)
                     Text(
-                        "قیمت هر اونس به دلار",
-                        color = TextGray
-                    )
-
-                    Text(
-                        String.format(
-                            Locale.US,
-                            "%,.2f USD",
-                            q.priceUsdPerTroyOunce
-                        ),
+                        String.format(Locale.US, "%,.2f USD", q.priceUsdPerTroyOunce),
                         color = DarkGold,
                         fontSize = 27.sp,
                         fontWeight = FontWeight.Bold
                     )
-
                     ChangePercentRow(q.changePercent)
-
-                    if (q.source.equals("Talasanj", ignoreCase = true)) {
-                        Text(
-                            "منبع قیمت: طلاسنج",
-                            color = Color(0xFF1565C0),
-                            modifier = Modifier.clickable {
-                                uriHandler.openUri("https://talasanj.info")
-                            }
-                        )
-                    } else {
-                        Text("منبع قیمت: ${q.source}", color = TextGray)
-                    }
-
+                    Text(
+                        "مشاهده منبع: $sourceName",
+                        color = Color(0xFF1565C0),
+                        modifier = Modifier.clickable { uriHandler.openUri(sourceUrl) }
+                    )
                     Text(
                         "زمان قیمت: ${formatTehranTime(q.observedAtMillis)}",
                         color = TextGray
                     )
-
                     Text(
-                        if (q.isFresh) "داده تازه"
-                        else "هشدار: داده تازه نیست",
+                        if (q.isFresh) "داده تازه" else "هشدار: داده تازه نیست",
                         color = if (q.isFresh) Green else Red
                     )
+                } ?: if (!loading) {
+                    Text("قیمت از این منبع دریافت نشده است.", color = Red)
                 }
             }
         }
     }
-    if (quote?.source == "Talasanj") {
-        Text(
-            text = "قیمت‌ها از طلاسنج",
-            color = DarkGold,
-            modifier = Modifier.clickable {
-                uriHandler.openUri("https://talasanj.info")
-            }
-        )
-    }
 }
+
 @Composable
 private fun XauAnalysisPriceDrawer(
     quote: GoldSpotQuote?,
