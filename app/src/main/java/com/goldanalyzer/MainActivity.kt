@@ -235,6 +235,9 @@ val intervalMinutes = when (selectedTimeframe) {
 }
 
 LaunchedEffect(selectedMarket) {
+    // پیام موفقیت به‌روزرسانی فقط متعلق به بازاری است که همان لحظه انتخاب شده بود.
+    refreshStatus = null
+
     if (selectedTimeframe !in timeframes) {
         selectedTimeframe = "۱۵ دقیقه"
     }
@@ -3192,8 +3195,19 @@ private fun xauCandleInactiveReason(
 
     val sourceAgeMillis = nowMillis - sourceTime
 
-    if (sourceAgeMillis > 120_000L) {
-        return "داده منبع XAU S بیش از دو دقیقه از ساعت گوشی عقب است؛ سیگنال تا دریافت داده تازه غیرفعال است."
+    // زمان اعتبار داده دریافت‌شده را با فاصله مجاز تازه‌سازی Twelve Data
+    // در همان تایم‌فریم هماهنگ می‌کنیم؛ نه یک محدودیت ثابت دو دقیقه‌ای.
+    val maxSourceAgeMillis = when (intervalMinutes ?: 0) {
+        5, 15 -> 60_000L
+        30 -> 2 * 60_000L
+        60 -> 5 * 60_000L
+        240 -> 15 * 60_000L
+        else -> 60 * 60_000L
+    }
+
+    if (sourceAgeMillis > maxSourceAgeMillis) {
+        val allowedMinutes = maxSourceAgeMillis / 60_000L
+        return "داده کندل‌های Twelve Data برای این تایم‌فریم بیش از $allowedMinutes دقیقه است که تازه نشده؛ سیگنال تا دریافت داده تازه غیرفعال است."
     }
 
     val lastCloseTime = candleTime
