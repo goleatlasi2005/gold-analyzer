@@ -103,20 +103,14 @@ class XauCandleRepository(
 
             val cached = cache[intervalMinutes]
             val lastAttempt = lastAttemptAt[intervalMinutes]
-            val retryAfterFailureAt = lastAttempt?.let {
-                ((it / intervalMillis) + 1L) * intervalMillis + 5_000L
-            }
-            if (
-                cached == null &&
-                !forceRefresh &&
-                retryAfterFailureAt != null &&
-                now < retryAfterFailureAt
-            ) {
-                throw IOException("دریافت کندل‌های Twelve Data در تلاش قبلی ناموفق بود؛ بررسی بعدی پس از بسته‌شدن کندل انجام می‌شود.")
-            }
+            val retryAfterFailureAt = lastAttempt
+                ?.takeIf { cached == null || it > cached.savedAt }
+                ?.let {
+                    ((it / intervalMillis) + 1L) * intervalMillis + 5_000L
+                }
 
             val lastCandle = cached?.series?.candles?.maxByOrNull { it.openTime }
-            val nextRefreshAt = cached?.let { entry ->
+            val cachedNextRefreshAt = cached?.let { entry ->
                 val lastCloseExclusive = lastCandle?.let { it.closeTime + 1L } ?: 0L
                 val nextBoundaryAfterFetch =
                     ((entry.savedAt / intervalMillis) + 1L) * intervalMillis + 5_000L
@@ -125,6 +119,20 @@ class XauCandleRepository(
                 } else {
                     nextBoundaryAfterFetch
                 }
+            }
+            val nextRefreshAt = when {
+                cachedNextRefreshAt == null -> retryAfterFailureAt
+                retryAfterFailureAt == null -> cachedNextRefreshAt
+                else -> maxOf(cachedNextRefreshAt, retryAfterFailureAt)
+            }
+
+            if (
+                cached == null &&
+                !forceRefresh &&
+                retryAfterFailureAt != null &&
+                now < retryAfterFailureAt
+            ) {
+                throw IOException("دریافت کندل‌های Twelve Data در تلاش قبلی ناموفق بود؛ بررسی بعدی پس از بسته‌شدن کندل انجام می‌شود.")
             }
 
             // زمان‌بندی بر اساس مرز واقعی کندل است، نه TTL ثابت و کوتاه.
@@ -210,14 +218,7 @@ class XauCandleRepository(
         } catch (e: Exception) {
 
             val previous = cacheMutex.withLock {
-                val entry = cache[intervalMinutes]
-                if (entry != null) {
-                    // خطا را ثبت می‌کنیم تا در هر چرخه ۵ دقیقه‌ای بی‌وقفه تکرار نشود.
-                    cache[intervalMinutes] = entry.copy(
-                        savedAt = System.currentTimeMillis()
-                    )
-                }
-                entry?.series
+                cache[intervalMinutes]?.series
             }
 
             if (previous != null) {
