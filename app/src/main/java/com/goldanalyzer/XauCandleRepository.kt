@@ -148,7 +148,8 @@ class XauCandleRepository(
                     } else {
                         fetched.copy(
                             candles = (cached.series.candles + fetched.candles)
-                                .distinctBy { it.openTime }
+                                .associateBy { it.openTime }
+                                .values
                                 .sortedBy { it.openTime }
                                 .takeLast(5000)
                         )
