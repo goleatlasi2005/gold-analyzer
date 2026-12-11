@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.ZoneId
@@ -39,6 +40,13 @@ class XauCandleRepository(
         val series: CandleSeries,
         val savedAt: Long
     )
+
+    private val exchangeZone = ZoneId.of("Australia/Sydney")
+
+    private fun nextDailyBoundaryAfter(timestamp: Long): Long {
+        val localDate = Instant.ofEpochMilli(timestamp).atZone(exchangeZone).toLocalDate()
+        return localDate.plusDays(1).atStartOfDay(exchangeZone).toInstant().toEpochMilli()
+    }
 
     private val cacheMutex = Mutex()
     private val requestRateMutex = Mutex()
@@ -107,14 +115,21 @@ class XauCandleRepository(
             val retryAfterFailureAt = lastAttempt
                 ?.takeIf { cached == null || it > cached.savedAt }
                 ?.let {
-                    ((it / intervalMillis) + 1L) * intervalMillis + 5_000L
+                    if (intervalMinutes == 0) {
+                        nextDailyBoundaryAfter(it) + 5_000L
+                    } else {
+                        ((it / intervalMillis) + 1L) * intervalMillis + 5_000L
+                    }
                 }
 
             val lastCandle = cached?.series?.candles?.maxByOrNull { it.openTime }
             val cachedNextRefreshAt = cached?.let { entry ->
                 val lastCloseExclusive = lastCandle?.let { it.closeTime + 1L } ?: 0L
-                val nextBoundaryAfterFetch =
+                val nextBoundaryAfterFetch = if (intervalMinutes == 0) {
+                    nextDailyBoundaryAfter(entry.savedAt) + 5_000L
+                } else {
                     ((entry.savedAt / intervalMillis) + 1L) * intervalMillis + 5_000L
+                }
                 if (lastCloseExclusive > entry.savedAt) {
                     lastCloseExclusive + 5_000L
                 } else {
@@ -310,7 +325,6 @@ class XauCandleRepository(
             } else {
                 null
             }
-            val exchangeZone = ZoneId.of("Australia/Sydney")
             val openTime = runCatching {
                 if (dailyDate != null) {
                     dailyDate.atStartOfDay(exchangeZone).toInstant().toEpochMilli()
