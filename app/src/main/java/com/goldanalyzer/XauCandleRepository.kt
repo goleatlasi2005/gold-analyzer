@@ -72,6 +72,14 @@ class XauCandleRepository(
     private val requestScope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // در زمان رفتن برنامه به پس‌زمینه، درخواست‌های صف‌شده و درحال‌انتظار لغو می‌شوند.
+    suspend fun cancelPendingRequests() {
+        cacheMutex.withLock {
+            inFlight.values.forEach { it.cancel() }
+            inFlight.clear()
+        }
+    }
+
     override suspend fun getCandles(
         intervalMinutes: Int,
         forceRefresh: Boolean
@@ -187,7 +195,14 @@ class XauCandleRepository(
         } catch (e: Exception) {
 
             val previous = cacheMutex.withLock {
-                cache[intervalMinutes]?.series
+                val entry = cache[intervalMinutes]
+                if (entry != null) {
+                    // خطا را ثبت می‌کنیم تا در هر چرخه ۵ دقیقه‌ای بی‌وقفه تکرار نشود.
+                    cache[intervalMinutes] = entry.copy(
+                        savedAt = System.currentTimeMillis()
+                    )
+                }
+                entry?.series
             }
 
             if (previous != null) {
