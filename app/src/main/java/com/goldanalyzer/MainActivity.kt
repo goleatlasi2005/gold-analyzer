@@ -71,10 +71,6 @@ var spotQuote by remember {
     mutableStateOf<GoldSpotQuote?>(null)  
 } 
 
-var xauAnalysisQuote by remember {
-    mutableStateOf<GoldSpotQuote?>(null)
-}
-
 var ayiarQuote by remember {  
     mutableStateOf<AyiarQuote?>(null)  
 } 
@@ -571,12 +567,11 @@ suspend fun refreshSelectedMarket() {
                         previousDailyCloseUsd = spotQuote?.previousDailyCloseUsd,
                         changePercent = talasanj.ounceChangePercent
                     )
-                    xauAnalysisQuote = spotQuote
+
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // با قطع منبع اصلی، قیمت قبلی هم دیگر مجاز به اعتبارسنجی سیگنال نیست.
-                    xauAnalysisQuote = null
+
                     try {
                         spotQuote = goldRepository.getXauUsdSpot()
                         priceError =
@@ -751,13 +746,12 @@ LaunchedEffect(selectedMarket, appInForeground) {
                         changePercent = talasanj.ounceChangePercent
                     )
                     // اعتبار قیمت زنده سیگنال فقط از طلاسنج می‌آید، نه XAUS.
-                    xauAnalysisQuote = spotQuote
+
                     priceError = null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // قیمت قبلی طلاسنج را فوراً از مسیر اعتبارسنجی سیگنال خارج کن.
-                    xauAnalysisQuote = null
+
                     try {
                         // XAUS فقط fallback نمایشی قیمت است و وارد اعتبارسنجی سیگنال نمی‌شود.
                         spotQuote = goldRepository.getXauUsdSpot()
@@ -1001,11 +995,6 @@ val ayiarQuoteObservedAtMillis = ayiarQuote?.let {
 val ayiarQuoteFresh =
     ayiarQuote != null && isAyiarMarketOpen()
 
-val xauQuoteObservedAtMillis =
-    xauAnalysisQuote?.observedAtMillis
-
-val xauQuoteFresh =
-    xauAnalysisQuote?.isFresh == true
 MaterialTheme {  
     Surface(  
         modifier = Modifier.fillMaxSize(),  
@@ -1221,10 +1210,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                                 quote = spotQuote,
                                 loading = priceLoading
                             )
-                            XauAnalysisPriceDrawer(
-                                quote = xauAnalysisQuote,
-                                loading = priceLoading
-                            )
+
                             Mt5SourceDrawer()
                         }  
 
@@ -1808,11 +1794,9 @@ entryPriceNote = ayiarSignalPricing?.sourceNote
                                     candleTime = activeXauTimeframeAnalysis.completedCandles.lastOrNull()?.closeTime,
                                     sourceAsOfMillis = activeXauTimeframeAnalysis.series.sourceAsOfMillis,
 priceInUsd = true,
-livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
-quoteObservedAtMillis = xauQuoteObservedAtMillis,
-quoteFresh = xauQuoteFresh,
+validateLivePrice = false,
                                     candleFreshnessIntervalMinutes = intervalMinutes,
-                                    signalLifecycleKey = "individual-${intervalMinutes}"
+                                    signalLifecycleKey = "twelvedata-independent-individual-${intervalMinutes}"
                                 )
                             }
                         }
@@ -1851,9 +1835,7 @@ if (selectedMarket == "صندوق طلای عیار" || selectedMarket == "ان�
                     error = xauShortTermCombinedError,
                     primaryTimeframeLabel = "۳۰ دقیقه",
                     priceInUsd = true,
-                    livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
-                    quoteObservedAtMillis = xauQuoteObservedAtMillis,
-                    quoteFresh = xauQuoteFresh,
+                    validateLivePrice = false,
                     validateCandleFreshness = true
                 )
             }
@@ -1905,9 +1887,7 @@ if (selectedMarket == "صندوق طلای عیار" || selectedMarket == "ان�
                     error = xauMediumTermCombinedError,
                     primaryTimeframeLabel = "روزانه",
                     priceInUsd = true,
-                    livePrice = xauAnalysisQuote?.priceUsdPerTroyOunce,
-                    quoteObservedAtMillis = xauQuoteObservedAtMillis,
-                    quoteFresh = xauQuoteFresh,
+                    validateLivePrice = false,
                     validateCandleFreshness = true
                 )
             }
@@ -2556,7 +2536,7 @@ private fun CombinedPeriodContent(
                         candleTime = timeframe.lastCandleTime,
                         sourceAsOfMillis = timeframe.sourceAsOfMillis,
                         intervalMinutes = timeframeInterval,
-                        lifecycleKey = "combined-component-${period.title}-${timeframe.timeframeLabel}",
+                        lifecycleKey = "twelvedata-independent-combined-component-${period.title}-${timeframe.timeframeLabel}",
                         livePrice = livePrice,
                         quoteObservedAtMillis = quoteObservedAtMillis,
                         quoteFresh = quoteFresh,
@@ -2663,7 +2643,7 @@ private fun CombinedPeriodContent(
             },
             entryPriceNote = ayiarCombinedPricing?.sourceNote,
             signalLifecycleKey = if (validateCandleFreshness) {
-                "combined-main-${period.title}-$primaryTimeframeLabel"
+                "twelvedata-independent-combined-main-${period.title}-$primaryTimeframeLabel"
             } else {
                 null
             }
@@ -3200,27 +3180,27 @@ private fun xauCandleInactiveReason(
 ): String? {
 
     val sourceTime = sourceAsOfMillis
-        ?: return "زمان به‌روزرسانی منبع XAU S دریافت نشده است؛ سیگنال تا دریافت زمان معتبر غیرفعال است."
+        ?: return "زمان دریافت داده‌های Twelve Data مشخص نیست؛ سیگنال تا دریافت داده معتبر غیرفعال است."
 
     if (sourceTime <= 0L || sourceTime > nowMillis) {
-        return "زمان پاسخ منبع XAU S معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
+        return "زمان دریافت پاسخ Twelve Data معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
     }
 
     val sourceAgeMillis = nowMillis - sourceTime
+    val durationMinutes = intervalMinutes
+        ?.takeIf { it > 0 }
+        ?.toLong()
+        ?: 1440L
+    val intervalMillis = durationMinutes * 60_000L
 
-    // زمان اعتبار داده دریافت‌شده را با فاصله مجاز تازه‌سازی Twelve Data
-    // در همان تایم‌فریم هماهنگ می‌کنیم؛ نه یک محدودیت ثابت دو دقیقه‌ای.
-    val maxSourceAgeMillis = when (intervalMinutes ?: 0) {
-        5, 15 -> 60_000L
-        30 -> 2 * 60_000L
-        60 -> 5 * 60_000L
-        240 -> 15 * 60_000L
-        else -> 60 * 60_000L
-    }
+    // اعتبار پاسخ را با چرخه طبیعی همان تایم‌فریم هماهنگ می‌کنیم؛
+    // محدودیت ثابت دو دقیقه‌ای برای کندل‌های بلندتر درست نیست.
+    val maxSourceAgeMillis =
+        intervalMillis + xauCandleGraceMillis(durationMinutes.toInt())
 
     if (sourceAgeMillis > maxSourceAgeMillis) {
         val allowedMinutes = maxSourceAgeMillis / 60_000L
-        return "داده کندل‌های Twelve Data برای این تایم‌فریم بیش از $allowedMinutes دقیقه است که تازه نشده؛ سیگنال تا دریافت داده تازه غیرفعال است."
+        return "داده‌های Twelve Data برای این تایم‌فریم بیش از $allowedMinutes دقیقه به‌روزرسانی نشده‌اند؛ سیگنال تا دریافت داده تازه غیرفعال است."
     }
 
     val lastCloseTime = candleTime
