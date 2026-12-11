@@ -42,20 +42,12 @@ private val Mt5Gray = Color(0xFF777777)
 private val Mt5Red = Color(0xFFB3261E)
 private val Mt5Green = Color(0xFF26834A)
 
-private data class Mt5CandleSnapshot(
-    val open: Double,
-    val high: Double,
-    val low: Double,
-    val close: Double
-)
-
 private data class Mt5BridgeSnapshot(
     val server: String,
     val bid: Double,
     val ask: Double,
     val previousDailyClose: Double?,
-    val dailyChangePercent: Double?,
-    val candles: Map<String, Mt5CandleSnapshot?>
+    val dailyChangePercent: Double?
 )
 
 private object Mt5BridgeClient {
@@ -112,9 +104,6 @@ private object Mt5BridgeClient {
                 val root = JSONObject(body)
                 val tick = root.optJSONObject("tick")
                     ?: error("اطلاعات قیمت در پاسخ MT5 وجود ندارد")
-                val candleRoot = root.optJSONObject("candles")
-                    ?: error("اطلاعات کندل در پاسخ MT5 وجود ندارد")
-
                 val previousClose = root.optJSONObject("daily")
                     ?.optDouble("previous_close", Double.NaN)
                     ?.takeIf { it.isFinite() && it > 0.0 }
@@ -124,31 +113,12 @@ private object Mt5BridgeClient {
                     if (bid > 0.0) ((bid - close) / close) * 100.0 else null
                 }
 
-                fun latest(name: String): Mt5CandleSnapshot? {
-                    val array = candleRoot.optJSONArray(name) ?: return null
-                    if (array.length() == 0) return null
-
-                    val item = array.optJSONObject(array.length() - 1) ?: return null
-
-                    return Mt5CandleSnapshot(
-                        open = item.optDouble("open", 0.0),
-                        high = item.optDouble("high", 0.0),
-                        low = item.optDouble("low", 0.0),
-                        close = item.optDouble("close", 0.0)
-                    )
-                }
-
                 Mt5BridgeSnapshot(
                     server = root.optString("server", "MetaTrader 5"),
                     bid = bid,
                     ask = tick.optDouble("ask", 0.0),
                     previousDailyClose = previousClose,
-                    dailyChangePercent = dailyChange,
-                    candles = mapOf(
-                        "M5" to latest("M5"),
-                        "M15" to latest("M15"),
-                        "M30" to latest("M30")
-                    )
+                    dailyChangePercent = dailyChange
                 )
             }
         }
@@ -175,7 +145,6 @@ fun Mt5SourceDrawer() {
     }
     var showConnectionSettings by remember { mutableStateOf(token.isBlank()) }
     var snapshot by remember { mutableStateOf<Mt5BridgeSnapshot?>(null) }
-    var candlesExpanded by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -224,7 +193,7 @@ fun Mt5SourceDrawer() {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "قیمت و کندل مستقیم از حساب MT5 ویندوز",
+                        "فقط قیمت مستقل از حساب MT5 ویندوز",
                         color = Mt5Gray,
                         fontSize = 12.sp
                     )
@@ -346,51 +315,7 @@ fun Mt5SourceDrawer() {
                         )
                     }
 
-                    HorizontalDivider(color = Color(0xFFE9DFCA))
 
-                    Button(
-                        onClick = { candlesExpanded = !candlesExpanded },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            if (candlesExpanded) "بستن اطلاعات کندل‌ها"
-                            else "نمایش اطلاعات کندل‌ها"
-                        )
-                    }
-
-                    if (candlesExpanded) {
-                        Text(
-                            "آخرین کندل‌های دریافتی",
-                            color = Mt5Gold,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        listOf("M5", "M15", "M30").forEach { timeframe ->
-                            val candle = data.candles[timeframe]
-
-                            if (candle != null) {
-                                Text(
-                                    "$timeframe  |  باز: ${
-                                        String.format(Locale.US, "%.2f", candle.open)
-                                    }  بیشینه: ${
-                                        String.format(Locale.US, "%.2f", candle.high)
-                                    }  کمینه: ${
-                                        String.format(Locale.US, "%.2f", candle.low)
-                                    }  بسته: ${
-                                        String.format(Locale.US, "%.2f", candle.close)
-                                    }",
-                                    color = Color(0xFF292929),
-                                    fontSize = 12.sp
-                                )
-                            } else {
-                                Text(
-                                    "$timeframe: کندلی دریافت نشد",
-                                    color = Mt5Gray,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
                 }
 
                 error?.let {
