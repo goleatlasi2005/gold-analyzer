@@ -1219,36 +1219,33 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
         activeMesghalTimeframeAnalysis?.completedCandles?.lastOrNull()
     val uriHandler = LocalUriHandler.current
 
-    Text(
-        "قیمت مظنه | منبع اصلی: طلاسنج",
-        color = DarkGold,
-        fontWeight = FontWeight.Bold
-    )
-    if (mesghalComparisonLoading && mesghalPrices == null) {
-        CircularProgressIndicator(color = DarkGold)
-        Text("در حال دریافت قیمت مظنه از طلاسنج...")
-    }
-    if (talasanj != null) {
+    ExpandableSection(title = "قیمت مظنه از طلاسنج", initiallyExpanded = false) {
+        if (mesghalComparisonLoading && talasanj == null) {
+            CircularProgressIndicator(color = DarkGold)
+            Text("در حال دریافت قیمت مظنه از طلاسنج...")
+        }
+        if (talasanj != null) {
+            Text(
+                String.format(Locale.US, "%,.0f ریال", talasanj.currentPriceRial),
+                color = DarkGold,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold
+            )
+            talasanj.changePercent?.let { ChangePercentRow(it) }
+            Text("زمان قیمت: ${formatTehranTime(talasanj.observedAtMillis)}", color = TextGray)
+            Text(
+                if (talasanj.isFresh) "داده تازه از طلاسنج" else "هشدار: قیمت طلاسنج تازه نیست",
+                color = if (talasanj.isFresh) Green else Red
+            )
+        } else if (!mesghalComparisonLoading) {
+            Text(mesghalComparisonError ?: "قیمت مظنه از طلاسنج دریافت نشد.", color = Red)
+        }
         Text(
-            String.format(Locale.US, "%,.0f ریال", talasanj.currentPriceRial),
-            color = DarkGold,
-            fontSize = 27.sp,
-            fontWeight = FontWeight.Bold
+            "قیمت‌ها از طلاسنج",
+            color = Color(0xFF1565C0),
+            modifier = Modifier.clickable { uriHandler.openUri("https://talasanj.info") }
         )
-        talasanj.changePercent?.let { ChangePercentRow(it) }
-        Text("زمان قیمت: ${formatTehranTime(talasanj.observedAtMillis)}", color = TextGray)
-        Text(
-            if (talasanj.isFresh) "داده تازه از طلاسنج" else "هشدار: قیمت طلاسنج تازه نیست",
-            color = if (talasanj.isFresh) Green else Red
-        )
-    } else if (!mesghalComparisonLoading) {
-        Text(mesghalComparisonError ?: "قیمت مظنه از طلاسنج دریافت نشد.", color = Red)
     }
-    Text(
-        "مشاهده طلاسنج",
-        color = Color(0xFF1565C0),
-        modifier = Modifier.clickable { uriHandler.openUri("https://talasanj.info") }
-    )
 
     ExpandableSection(title = "قیمت مظنه از TGJU", initiallyExpanded = false) {
         if (tgju != null) {
