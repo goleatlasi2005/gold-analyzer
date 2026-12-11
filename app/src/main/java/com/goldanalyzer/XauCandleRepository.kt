@@ -254,35 +254,30 @@ class XauCandleRepository(
             .get()
             .build()
 
-        var lastError: IOException? = null
-
-        for (attempt in 0..1) {
-            currentCoroutineContext().ensureActive()
-            awaitRequestRateSlot()
-            currentCoroutineContext().ensureActive()
-            cacheMutex.withLock {
-                lastAttemptAt[intervalMinutes] = System.currentTimeMillis()
-            }
-            try {
-                httpClient.newCall(request).execute().use { response ->
-                    currentCoroutineContext().ensureActive()
-                    if (!response.isSuccessful) {
-                        error("خطای دریافت کندل انس از Twelve Data: ${response.code}")
-                    }
-                    val body = response.body?.string()
-                        ?: error("پاسخی برای کندل‌های انس دریافت نشد")
-                    currentCoroutineContext().ensureActive()
-                    return@withContext parseCandles(body, intervalMinutes)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                if (attempt == 0) delay(500L)
-            }
+        currentCoroutineContext().ensureActive()
+        awaitRequestRateSlot()
+        currentCoroutineContext().ensureActive()
+        cacheMutex.withLock {
+            lastAttemptAt[intervalMinutes] = System.currentTimeMillis()
         }
-        throw (lastError ?: IOException("ارتباط با سرور کندل انس برقرار نشد"))
+
+        try {
+            httpClient.newCall(request).execute().use { response ->
+                currentCoroutineContext().ensureActive()
+                if (!response.isSuccessful) {
+                    error("خطای دریافت کندل انس از Twelve Data: ${response.code}")
+                }
+                val body = response.body?.string()
+                    ?: error("پاسخی برای کندل‌های انس دریافت نشد")
+                currentCoroutineContext().ensureActive()
+                return@withContext parseCandles(body, intervalMinutes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw e
+        }
     }
 
     private suspend fun parseCandles(body: String, intervalMinutes: Int): CandleSeries {
