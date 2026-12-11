@@ -3577,8 +3577,8 @@ private fun DollarPriceContent(
         ChangePercentRow(quote.changePercent)
         Text("زمان ثبت قیمت: ${formatTehranTime(quote.observedAtMillis)}", color = TextGray)
         Text(if (quote.isFresh) "داده تازه است" else "هشدار: آخرین قیمت این منبع قدیمی است", color = if (quote.isFresh) Green else Red)
-        Text(if (selectedSource == "طلاسنج") "قیمت‌ها از طلاسنج" else "منبع قیمت: نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable {
-            uriHandler.openUri(if (selectedSource == "طلاسنج") "https://talasanj.info" else "https://nerkhara.com/dollar/")
+        Text(if (effectiveSource == "طلاسنج") "قیمت‌ها از طلاسنج" else "منبع قیمت: نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable {
+            uriHandler.openUri(if (effectiveSource == "طلاسنج") "https://talasanj.info" else "https://nerkhara.com/dollar/")
         })
     } else if (!loading) {
         Text(error ?: "قیمت دلار از منبع انتخاب‌شده دریافت نشد.", color = Red)
