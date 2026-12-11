@@ -324,7 +324,7 @@ suspend fun loadXauChart() {
     try {
         val newCandles = xauCandleRepository.getCandles(
             intervalMinutes = intervalMinutes,
-            forceRefresh = true
+            forceRefresh = false
         )
 
         if (newCandles.candles.isEmpty()) {
@@ -414,7 +414,7 @@ suspend fun refreshXauShortTermCombined() {
             xauShortTermCombined =
                 CombinedSignalCoordinator.loadShortTerm(
                     repository = xauCandleRepository,
-forceRefresh = true
+forceRefresh = false
                 )
         } catch (e: CancellationException) {
             throw e
@@ -455,7 +455,7 @@ suspend fun refreshXauMediumTermCombined() {
             xauMediumTermCombined =
                 CombinedSignalCoordinator.loadMediumTerm(
     repository = xauCandleRepository,
-    forceRefresh = true
+    forceRefresh = false
 )
         } catch (e: CancellationException) {
             throw e
