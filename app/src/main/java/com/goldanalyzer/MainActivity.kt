@@ -1272,7 +1272,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
             } else {
                 Text("قیمت از نرخ‌آرا دریافت نشد.", color = Red)
             }
-            Text("مشاهده نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable { uriHandler.openUri("https://nerkhara.com/gold-mesghal/") })
+            Text("مشاهده نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable { uriHandler.openUri("https://nerkhara.com/mesghal-tala/") })
         }
 
         val available = listOf("طلاسنج" to talasanj, "TGJU" to tgju, "نرخ‌آرا" to ara)
