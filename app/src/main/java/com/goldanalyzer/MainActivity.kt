@@ -86,6 +86,8 @@ var mesghalQuote by remember {
 var mesghalPrices by remember {
     mutableStateOf<MesghalPrices?>(null)
 }
+var mesghalComparisonLoading by remember { mutableStateOf(false) }
+var mesghalComparisonError by remember { mutableStateOf<String?>(null) }
 var dollarQuotes by remember { mutableStateOf<DollarQuotes?>(null) }
 var selectedDollarSource by remember { mutableStateOf("طلاسنج") }
 var dollarLoading by remember { mutableStateOf(false) }
@@ -543,6 +545,27 @@ suspend fun refreshDollarPrice() {
     }
 }
 
+suspend fun refreshMesghalComparisonPrices() {
+    mesghalComparisonLoading = mesghalPrices == null
+    mesghalComparisonError = null
+    try {
+        mesghalPrices = mesghalRepository.getLivePrices()
+        if (
+            mesghalPrices?.talasanj == null &&
+            mesghalPrices?.tgju == null &&
+            mesghalPrices?.nerkhAra == null
+        ) {
+            mesghalComparisonError = "قیمت از منابع مقایسه‌ای دریافت نشد؛ قیمت مبنای تحلیل DaryaGold مستقل باقی می‌ماند."
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        mesghalComparisonError = e.message ?: "خطا در دریافت قیمت‌های مقایسه‌ای مظنه"
+    } finally {
+        mesghalComparisonLoading = false
+    }
+}
+
 suspend fun refreshSelectedMarket() {
     refreshMutex.withLock {
         priceError = null
@@ -551,6 +574,7 @@ suspend fun refreshSelectedMarket() {
 
         when (selectedMarket) {
             "دلار" -> refreshDollarPrice()
+            "مظنه طلا" -> refreshMesghalComparisonPrices()
             "انس جهانی طلا" -> {
                 priceLoading = true
                 val errors = mutableListOf<String>()
@@ -592,6 +616,26 @@ suspend fun refreshSelectedMarket() {
                 }
                 priceLoading = false
             }
+        }
+    }
+}
+
+// قیمت دلار با ورود به صفحه و سپس هر ۶۰ ثانیه به‌روزرسانی می‌شود.
+LaunchedEffect(selectedMarket, appInForeground) {
+    if (selectedMarket == "دلار" && appInForeground) {
+        while (true) {
+            refreshDollarPrice()
+            delay(60_000L)
+        }
+    }
+}
+
+// قیمت‌های مقایسه‌ای مظنه فقط برای نمایش‌اند؛ تحلیل و قیمت مبنای سیگنال از کندل‌های DaryaGold می‌آیند.
+LaunchedEffect(selectedMarket, appInForeground) {
+    if (selectedMarket == "مظنه طلا" && appInForeground) {
+        while (true) {
+            refreshMesghalComparisonPrices()
+            delay(60_000L)
         }
     }
 }
@@ -1147,254 +1191,113 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                         }  
 
 "مظنه طلا" -> {
+    val daryaGoldLastCandle =
+        activeMesghalTimeframeAnalysis?.completedCandles?.lastOrNull()
 
-    val uriHandler = LocalUriHandler.current
-
-    if (priceLoading && mesghalPrices == null) {
-        CircularProgressIndicator(color = DarkGold)
-        Text("در حال دریافت قیمت از طلاسنج و منابع مقایسه‌ای...")
-    }
-
-    val talasanj = mesghalPrices?.talasanj
-    val tgju = mesghalPrices?.tgju
-    val ara = mesghalPrices?.nerkhAra
-
-    Text("قیمت مظنه طلا")
-Text(
-    when {
-        mesghalQuote === talasanj && talasanj != null ->
-            "منبع قیمت فعلی: طلاسنج"
-        mesghalQuote === tgju && tgju != null ->
-            "منبع قیمت فعلی: TGJU"
-        mesghalQuote === ara && ara != null ->
-            "منبع قیمت فعلی: نرخ‌آرا"
-        else -> "منبع قیمت فعلی مشخص نیست"
-    },
-    color = DarkGold,
-    fontWeight = FontWeight.Bold
-)
-    ExpandableSection(
-        title = "منبع اصلی: طلاسنج",
-        initiallyExpanded = true
-    ) {
-        if (talasanj != null) {
-            Text(
-                String.format(
-                    Locale.US,
-                    "%,.0f ریال",
-                    talasanj.currentPriceRial
-                ),
-                color = DarkGold,
-                fontSize = 25.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            ChangePercentRow(talasanj.changePercent)
-
-Text(
-    "زمان قیمت: ${formatTehranTime(talasanj.observedAtMillis)}",
-    color = TextGray
-)
-
-            Text(
-                if (talasanj.isFresh) "داده تازه"
-                else "هشدار: داده تازه نیست",
-                color = if (talasanj.isFresh) Green else Red
-            )
-        } else {
-            Text("قیمت طلاسنج دریافت نشد.", color = Red)
-        }
-
+    Text(
+        "قیمت مبنای تحلیل و سیگنال: DaryaGold",
+        color = DarkGold,
+        fontWeight = FontWeight.Bold
+    )
+    if (daryaGoldLastCandle != null) {
         Text(
-            text = "قیمت‌ها از طلاسنج",
-            color = Color(0xFF1565C0),
-            modifier = Modifier.clickable {
-                uriHandler.openUri("https://talasanj.info")
-            }
+            String.format(Locale.US, "%,.2f واحد خام DaryaGold", daryaGoldLastCandle.close),
+            color = DarkGold,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold
         )
-    }
-
-    ExpandableSection(
-        title = "منبع دوم: TGJU",
-        initiallyExpanded = false
-    ) {
-        if (tgju != null) {
-            Text(
-                String.format(
-                    Locale.US,
-                    "%,.0f ریال",
-                    tgju.currentPriceRial
-                ),
-                color = DarkGold,
-                fontSize = 25.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-    "زمان قیمت: ${formatTehranTime(tgju.observedAtMillis)}",
-    color = TextGray
-)
-            Text(
-                if (tgju.isFresh) "داده تازه" else "هشدار: داده تازه نیست",
-                color = if (tgju.isFresh) Green else Red
-            )
-        } else {
-            Text("قیمت TGJU دریافت نشد.", color = Red)
-        }
-    }
-
-    ExpandableSection(
-        title = "منبع سوم: نرخ‌آرا",
-        initiallyExpanded = false
-    ) {
-        if (ara != null) {
-            Text(
-                String.format(
-                    Locale.US,
-                    "%,.0f ریال",
-                    ara.currentPriceRial
-                ),
-                color = DarkGold,
-                fontSize = 25.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-    "زمان قیمت: ${formatTehranTime(ara.observedAtMillis)}",
-    color = TextGray
-)
-            Text(
-                if (ara.isFresh) "داده تازه" else "هشدار: داده تازه نیست",
-                color = if (ara.isFresh) Green else Red
-            )
-        } else {
-            Text("قیمت نرخ‌آرا دریافت نشد.", color = Red)
-        }
-    }
-
-    if (talasanj != null && tgju != null) {
-        val difference = kotlin.math.abs(
-            talasanj.currentPriceRial - tgju.currentPriceRial
-        )
-
-        val differencePercent =
-    if (talasanj.currentPriceRial > 0)
-        difference / talasanj.currentPriceRial * 100.0
-    else 0.0
-
-        Spacer(modifier = Modifier.height(12.dp))
-
         Text(
-            "اختلاف طلاسنج و TGJU: ${
-                String.format(Locale.US, "%,.0f", difference)
-            } ریال",
-            fontWeight = FontWeight.Bold,
-            color = TextDark
-        )
-
-        Text(
-            "اختلاف درصدی: ${
-                String.format(Locale.US, "%.2f", differencePercent)
-            }٪",
+            "زمان آخرین کندل کامل: ${formatTehranTime(daryaGoldLastCandle.closeTime)}",
             color = TextGray
         )
-    }
-if (talasanj != null && ara != null) {
-    val differenceAra = kotlin.math.abs(
-        talasanj.currentPriceRial - ara.currentPriceRial
-    )
-
-    val differencePercentAra =
-        if (talasanj.currentPriceRial > 0)
-            differenceAra / talasanj.currentPriceRial * 100.0
-        else 0.0
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    Text(
-        "اختلاف طلاسنج و نرخ‌آرا: ${
-            String.format(Locale.US, "%,.0f", differenceAra)
-        } ریال",
-        fontWeight = FontWeight.Bold,
-        color = TextDark
-    )
-
-    Text(
-        "اختلاف درصدی: ${
-            String.format(Locale.US, "%.2f", differencePercentAra)
-        }٪",
-        color = TextGray
-    )
-}
-if (tgju != null && ara != null) {
-    val differenceTgjuAra = kotlin.math.abs(
-        tgju.currentPriceRial - ara.currentPriceRial
-    )
-
-    val differencePercentTgjuAra =
-        if (tgju.currentPriceRial > 0)
-            differenceTgjuAra / tgju.currentPriceRial * 100.0
-        else 0.0
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    Text(
-        "اختلاف TGJU و نرخ‌آرا: ${
-            String.format(Locale.US, "%,.0f", differenceTgjuAra)
-        } ریال",
-        fontWeight = FontWeight.Bold,
-        color = TextDark
-    )
-
-    Text(
-        "اختلاف درصدی: ${
-            String.format(Locale.US, "%.2f", differencePercentTgjuAra)
-        }٪",
-        color = TextGray
-    )
-}
-if (
-    talasanj?.isFresh == true &&
-    tgju?.isFresh == true &&
-    ara?.isFresh == true
-) {
-    val diffTalasanjTgju = kotlin.math.abs(
-        talasanj.currentPriceRial - tgju.currentPriceRial
-    )
-    val diffTalasanjAra = kotlin.math.abs(
-        talasanj.currentPriceRial - ara.currentPriceRial
-    )
-    val diffTgjuAra = kotlin.math.abs(
-        tgju.currentPriceRial - ara.currentPriceRial
-    )
-
-    val maxDifference = maxOf(
-        diffTalasanjTgju,
-        diffTalasanjAra,
-        diffTgjuAra
-    )
-
-    val maxDifferenceSource = when (maxDifference) {
-        diffTalasanjTgju -> "طلاسنج و TGJU"
-        diffTalasanjAra -> "طلاسنج و نرخ‌آرا"
-        else -> "TGJU و نرخ‌آرا"
+        Text(
+            "این قیمت از همان تاریخچه‌ای گرفته شده که اندیکاتورها و سیگنال مظنه با آن محاسبه می‌شوند.",
+            color = TextGray,
+            fontSize = 12.sp
+        )
+    } else if (mesghalAnalysisLoading) {
+        CircularProgressIndicator(color = DarkGold)
+        Text("در حال دریافت قیمت مبنا و تاریخچه از DaryaGold...")
+    } else {
+        Text(
+            mesghalAnalysisError ?: "قیمت مبنای DaryaGold هنوز دریافت نشده است.",
+            color = Red
+        )
     }
 
-    Spacer(modifier = Modifier.height(12.dp))
+    ExpandableSection(
+        title = "مقایسه قیمت منابع مستقل",
+        initiallyExpanded = false
+    ) {
+        val uriHandler = LocalUriHandler.current
+        val talasanj = mesghalPrices?.talasanj
+        val tgju = mesghalPrices?.tgju
+        val ara = mesghalPrices?.nerkhAra
 
-    Text(
-        "بیشترین اختلاف قیمت بین $maxDifferenceSource است.",
-        fontWeight = FontWeight.Bold,
-        color = DarkGold
-    )
+        if (mesghalComparisonLoading && mesghalPrices == null) {
+            CircularProgressIndicator(color = DarkGold)
+            Text("در حال دریافت قیمت‌های مقایسه‌ای...")
+        }
 
-    Text(
-        "مقدار اختلاف: ${
-            String.format(Locale.US, "%,.0f", maxDifference)
-        } ریال",
-        color = TextDark
-    )
-}
-    if (mesghalPrices == null && !priceLoading) {
-        Text("قیمت مظنه از هیچ‌کدام از منابع دریافت نشد.", color = Red)
+        ExpandableSection(title = "طلاسنج", initiallyExpanded = false) {
+            if (talasanj != null) {
+                Text(String.format(Locale.US, "%,.0f ریال", talasanj.currentPriceRial), color = DarkGold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                talasanj.changePercent?.let { ChangePercentRow(it) }
+                Text("زمان قیمت: ${formatTehranTime(talasanj.observedAtMillis)}", color = TextGray)
+                Text(if (talasanj.isFresh) "داده تازه" else "هشدار: داده تازه نیست", color = if (talasanj.isFresh) Green else Red)
+            } else {
+                Text("قیمت از طلاسنج دریافت نشد.", color = Red)
+            }
+            Text("مشاهده طلاسنج", color = Color(0xFF1565C0), modifier = Modifier.clickable { uriHandler.openUri("https://talasanj.info") })
+        }
+
+        ExpandableSection(title = "TGJU", initiallyExpanded = false) {
+            if (tgju != null) {
+                Text(String.format(Locale.US, "%,.0f ریال", tgju.currentPriceRial), color = DarkGold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                tgju.changePercent?.let { ChangePercentRow(it) }
+                Text("زمان قیمت: ${formatTehranTime(tgju.observedAtMillis)}", color = TextGray)
+                Text(if (tgju.isFresh) "داده تازه" else "هشدار: داده تازه نیست", color = if (tgju.isFresh) Green else Red)
+            } else {
+                Text("قیمت از TGJU دریافت نشد.", color = Red)
+            }
+            Text("مشاهده TGJU", color = Color(0xFF1565C0), modifier = Modifier.clickable { uriHandler.openUri("https://www.tgju.org") })
+        }
+
+        ExpandableSection(title = "نرخ‌آرا", initiallyExpanded = false) {
+            if (ara != null) {
+                Text(String.format(Locale.US, "%,.0f ریال", ara.currentPriceRial), color = DarkGold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                ara.changePercent?.let { ChangePercentRow(it) }
+                Text("زمان قیمت: ${formatTehranTime(ara.observedAtMillis)}", color = TextGray)
+                Text(if (ara.isFresh) "داده تازه" else "هشدار: داده تازه نیست", color = if (ara.isFresh) Green else Red)
+            } else {
+                Text("قیمت از نرخ‌آرا دریافت نشد.", color = Red)
+            }
+            Text("مشاهده نرخ‌آرا", color = Color(0xFF1565C0), modifier = Modifier.clickable { uriHandler.openUri("https://nerkhara.com/gold-mesghal/") })
+        }
+
+        val available = listOf("طلاسنج" to talasanj, "TGJU" to tgju, "نرخ‌آرا" to ara)
+            .filter { it.second != null }
+        if (available.size >= 2) {
+            HorizontalDivider(color = Color(0xFFEAEAEA))
+            Text("اختلاف قیمت منابع", color = DarkGold, fontWeight = FontWeight.Bold)
+            available.indices.forEach { i ->
+                for (j in i + 1 until available.size) {
+                    val first = available[i]
+                    val second = available[j]
+                    val difference = kotlin.math.abs(
+                        first.second!!.currentPriceRial - second.second!!.currentPriceRial
+                    )
+                    Text(
+                        "${first.first} با ${second.first}: ${String.format(Locale.US, "%,.0f", difference)} ریال",
+                        color = TextDark
+                    )
+                }
+            }
+        }
+
+        if (mesghalComparisonError != null) {
+            Text(mesghalComparisonError!!, color = Red, fontSize = 12.sp)
+        }
     }
 }
 
@@ -3645,12 +3548,25 @@ private fun DollarPriceContent(
     error: String?
 ) {
     val uriHandler = LocalUriHandler.current
-    val quote = quotes?.quoteFor(selectedSource)
+    val effectiveSource = when {
+        quotes?.quoteFor(selectedSource) != null -> selectedSource
+        quotes?.nerkhAra != null -> "نرخ‌آرا"
+        quotes?.talasanj != null -> "طلاسنج"
+        else -> selectedSource
+    }
+    val quote = quotes?.quoteFor(effectiveSource)
     Text("قیمت دلار بازار آزاد", color = TextGray)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("طلاسنج", "نرخ‌آرا").forEach { source ->
-            FilterChip(selected = selectedSource == source, onClick = { onSourceSelected(source) }, label = { Text(source) })
+            FilterChip(
+                selected = effectiveSource == source,
+                onClick = { onSourceSelected(source) },
+                label = { Text(source) }
+            )
         }
+    }
+    if (effectiveSource != selectedSource && quote != null) {
+        Text("منبع انتخابی در دسترس نبود؛ قیمت منبع فعال نمایش داده می‌شود.", color = TextGray, fontSize = 12.sp)
     }
     if (loading && quotes?.hasAnyQuote() != true) {
         CircularProgressIndicator(color = DarkGold)
