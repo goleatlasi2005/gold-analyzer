@@ -3210,14 +3210,7 @@ private fun xauCandleInactiveReason(
         return "زمان آخرین کندل معتبر نیست؛ سیگنال فعلاً قابل اجرا نیست."
     }
 
-    val durationMinutes = intervalMinutes
-        ?.takeIf { it > 0 }
-        ?.toLong()
-        ?: 1440L
-
-    val intervalMillis = durationMinutes * 60_000L
-    val allowedAgeMillis =
-        intervalMillis + xauCandleGraceMillis(durationMinutes.toInt())
+    val allowedAgeMillis = maxSourceAgeMillis
 
     val candleAgeMillis = nowMillis - lastCloseTime
 
