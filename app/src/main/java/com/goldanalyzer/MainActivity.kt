@@ -21,6 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -206,7 +209,26 @@ val mesghalCandleRepository = remember {
 val refreshMutex = remember { Mutex() }  
 val combinedRefreshMutex = remember { Mutex() } 
 val xauSnapshotMutex = remember { Mutex() }
-val scope = rememberCoroutineScope()  
+val scope = rememberCoroutineScope()
+val lifecycleOwner = LocalContext.current as? LifecycleOwner
+var appInForeground by remember(lifecycleOwner) {
+    mutableStateOf(
+        lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+    )
+}
+DisposableEffect(lifecycleOwner) {
+    val lifecycle = lifecycleOwner?.lifecycle
+    if (lifecycle == null) {
+        onDispose { }
+    } else {
+        val observer = LifecycleEventObserver { _, event ->
+            appInForeground = event.targetState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        appInForeground = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+}
 
 val markets = listOf(  
     "طلای ۱۸ عیار",  
@@ -446,7 +468,7 @@ suspend fun refreshXauMediumTermCombined() {
     }
 }
 
-suspend fun refreshXauSnapshot() {
+suspend fun refreshXauSnapshot(forceRefresh: Boolean = false) {
     xauSnapshotMutex.withLock {
 
         chartLoading = xauCandles == null
@@ -464,7 +486,7 @@ suspend fun refreshXauSnapshot() {
                 repository = xauCandleRepository,
                 selectedIntervalMinutes = intervalMinutes,
                 nowMillis = System.currentTimeMillis(),
-                forceRefresh = true
+                forceRefresh = forceRefresh
             )
 
             // نمودار و تحلیل اختصاصی
@@ -544,6 +566,7 @@ suspend fun refreshSelectedMarket() {
                         previousDailyCloseUsd = spotQuote?.previousDailyCloseUsd,
                         changePercent = talasanj.ounceChangePercent
                     )
+                    xauAnalysisQuote = spotQuote
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -563,13 +586,6 @@ suspend fun refreshSelectedMarket() {
                     priceLoading = false
                 }
 
-                try {
-                    xauAnalysisQuote = goldRepository.getXauUsdSpot()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // اعتبار قیمت قبلی با زمان ثبت آن کنترل می‌شود.
-                }
             }
             "صندوق طلای عیار" -> {
                 priceLoading = true
@@ -629,63 +645,8 @@ LaunchedEffect(selectedMarket) {
     priceError = null  
 
     when (selectedMarket) {  
-        "انس جهانی طلا" -> {  
-            while (true) {  
-                refreshMutex.withLock {  
-                    priceLoading = spotQuote == null  
-                    try {  
-                        val talasanj = talasanjRepository.getPrices()
-val observedAt =
-    Instant.parse(talasanj.updatedAt).toEpochMilli()
-
-val now = System.currentTimeMillis()
-
-if (observedAt <= 0L || observedAt > now + 60_000L) {
-    error("زمان ثبت قیمت انس معتبر نیست.")
-}
-
-val ageSeconds =
-    ((now - observedAt) / 1000L).coerceAtLeast(0L)
-
-val isActuallyFresh =
-    observedAt <= now && ageSeconds <= 180L
-spotQuote = GoldSpotQuote(
-    priceUsdPerTroyOunce = talasanj.ounceUsd,
-    source = "Talasanj",
-    observedAtMillis = observedAt,
-    ageSeconds = ageSeconds,
-    isFresh = isActuallyFresh,
-    previousDailyCloseUsd = spotQuote?.previousDailyCloseUsd,
-changePercent = talasanj.ounceChangePercent
-)
-                        priceError = null  
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-    try {
-        spotQuote = goldRepository.getXauUsdSpot()
-        priceError =
-            "طلاسنج در دسترس نیست؛ قیمت از منبع پشتیبان دریافت شد."
-    } catch (fallbackError: CancellationException) {
-        throw fallbackError
-    } catch (fallbackError: Exception) {
-        priceError =
-            fallbackError.message ?: e.message ?: "خطا در دریافت قیمت انس"
-    }
-                    }
-                    finally {
-                        priceLoading = false  
-                    } 
-                                        try {
-                        xauAnalysisQuote = goldRepository.getXauUsdSpot()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // اعتبار قیمت قبلی با زمان ثبت آن کنترل می‌شود.
-                                        }
-                }  
-                delay(60_000L)  
-            }  
+        "انس جهانی طلا" -> {
+            // حلقه مستقل انس در LaunchedEffect وابسته به وضعیت برنامه اجرا می‌شود.
         }  
 
         "صندوق طلای عیار" -> {  
@@ -758,6 +719,54 @@ priceError = when {
         }
     }
 }
+
+// قیمت لحظه‌ای انس؛ این حلقه هنگام خروج برنامه از وضعیت RESUMED لغو می‌شود.
+LaunchedEffect(selectedMarket, appInForeground) {
+    if (selectedMarket == "انس جهانی طلا" && appInForeground) {
+        while (true) {
+            refreshMutex.withLock {
+                priceLoading = spotQuote == null
+                try {
+                    val talasanj = talasanjRepository.getPrices()
+                    val observedAt = Instant.parse(talasanj.updatedAt).toEpochMilli()
+                    val now = System.currentTimeMillis()
+                    if (observedAt <= 0L || observedAt > now + 60_000L) {
+                        error("زمان ثبت قیمت انس معتبر نیست.")
+                    }
+                    val ageSeconds = ((now - observedAt) / 1000L).coerceAtLeast(0L)
+                    spotQuote = GoldSpotQuote(
+                        priceUsdPerTroyOunce = talasanj.ounceUsd,
+                        source = "Talasanj",
+                        observedAtMillis = observedAt,
+                        ageSeconds = ageSeconds,
+                        isFresh = observedAt <= now && ageSeconds <= 180L,
+                        previousDailyCloseUsd = spotQuote?.previousDailyCloseUsd,
+                        changePercent = talasanj.ounceChangePercent
+                    )
+                    // اعتبار قیمت زنده سیگنال فقط از طلاسنج می‌آید، نه XAUS.
+                    xauAnalysisQuote = spotQuote
+                    priceError = null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    try {
+                        // XAUS فقط fallback نمایشی قیمت است و وارد اعتبارسنجی سیگنال نمی‌شود.
+                        spotQuote = goldRepository.getXauUsdSpot()
+                        priceError = "طلاسنج در دسترس نیست؛ قیمت نمایشی از منبع پشتیبان دریافت شد."
+                    } catch (fallbackError: CancellationException) {
+                        throw fallbackError
+                    } catch (fallbackError: Exception) {
+                        priceError = fallbackError.message ?: e.message ?: "خطا در دریافت قیمت انس"
+                    }
+                } finally {
+                    priceLoading = false
+                }
+            }
+            delay(60_000L)
+        }
+    }
+}
+
 // به‌روزرسانی نمودار متناسب با تایم‌فریم  
 LaunchedEffect(selectedMarket, selectedTimeframe) {
     chartError = null
@@ -781,29 +790,19 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
             }
         }
     
-    } else if (selectedMarket == "انس جهانی طلا") {
+    }
+}
+// دریافت و تحلیل کندل‌های انس؛ فقط در زمان فعال‌بودن برنامه.
+LaunchedEffect(selectedMarket, selectedTimeframe, appInForeground) {
+    if (selectedMarket == "انس جهانی طلا" && appInForeground) {
         while (true) {
-            refreshXauSnapshot()
-
-            // همه بخش‌های انس از یک snapshot مشترک به‌روز می‌شوند.
-            // زمان بررسی بعدی بر اساس نزدیک‌ترین موعد در شش تایم‌فریم است.
-            val nextDelay = minOf(
-                xauNextAnalysisDelayMillis(
-                    xauTimeframeAnalysis,
-                    intervalMinutes
-                ),
-                xauCombinedNextAnalysisDelayMillis(
-                    xauShortTermCombined
-                ),
-                xauMediumTermCombinedNextAnalysisDelayMillis(
-                    xauMediumTermCombined
-                )
-            )
-
-            delay(nextDelay)
+            refreshXauSnapshot(forceRefresh = false)
+            // همه تایم‌فریم‌ها بررسی می‌شوند، اما فقط تایم‌فریم موعدرسیده درخواست شبکه می‌فرستد.
+            delay(delayUntilNextCandleCloseMillis(5))
         }
     }
 }
+
 // تحلیل اختصاصی تایم‌فریم انتخاب‌شده
 LaunchedEffect(selectedMarket, selectedTimeframe) {
     if (selectedMarket == "صندوق طلای عیار") {
@@ -1122,9 +1121,14 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                             refreshing = true  
                             refreshStatus = null  
                             try {  
-                                refreshSelectedMarket()  
-                                refreshStatus =  
-                                    "به‌روزرسانی $selectedMarket انجام شد."  
+                                if (selectedMarket == "انس جهانی طلا") {
+                                    refreshSelectedMarket()
+                                    // تازه‌سازی دستی: هر شش تایم‌فریم، دقیقاً یک درخواست مستقل.
+                                    refreshXauSnapshot(forceRefresh = true)
+                                } else {
+                                    refreshSelectedMarket()
+                                }
+                                refreshStatus = "به‌روزرسانی $selectedMarket انجام شد."  
                             } finally {  
                                 refreshing = false  
                             }  
