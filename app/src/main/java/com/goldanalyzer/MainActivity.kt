@@ -575,6 +575,8 @@ suspend fun refreshSelectedMarket() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    // با قطع منبع اصلی، قیمت قبلی هم دیگر مجاز به اعتبارسنجی سیگنال نیست.
+                    xauAnalysisQuote = null
                     try {
                         spotQuote = goldRepository.getXauUsdSpot()
                         priceError =
@@ -754,6 +756,8 @@ LaunchedEffect(selectedMarket, appInForeground) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    // قیمت قبلی طلاسنج را فوراً از مسیر اعتبارسنجی سیگنال خارج کن.
+                    xauAnalysisQuote = null
                     try {
                         // XAUS فقط fallback نمایشی قیمت است و وارد اعتبارسنجی سیگنال نمی‌شود.
                         spotQuote = goldRepository.getXauUsdSpot()
