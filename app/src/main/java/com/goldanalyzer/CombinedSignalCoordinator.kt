@@ -57,18 +57,13 @@ object CombinedSignalCoordinator {
         val intervals = listOf(5, 15, 30, 60, 240, 0)
 
         // دریافت هر تایم‌فریم فقط یک‌بار
-        val seriesByInterval: Map<Int, CandleSeries> =
-            intervals
-                .map { interval ->
-                    async {
-                        interval to repository.getCandles(
-                            intervalMinutes = interval,
-                            forceRefresh = forceRefresh
-                        )
-                    }
-                }
-                .map { it.await() }
-                .toMap()
+        val seriesByInterval = mutableMapOf<Int, CandleSeries>()
+        for (interval in intervals) {
+            seriesByInterval[interval] = repository.getCandles(
+                intervalMinutes = interval,
+                forceRefresh = forceRefresh
+            )
+        }
 
         // تحلیل تمام تایم‌فریم‌ها با همان داده‌های دریافت‌شده
         val analysesByInterval: Map<Int, TimeframeAnalysis> =
