@@ -55,16 +55,10 @@ class XauCandleRepository(
         }
 
         val now = System.currentTimeMillis()
-
-        // محدودیت درخواست Twelve Data: هر تایم‌فریم فقط در بازه مناسب خودش تازه‌سازی می‌شود.
-        // حتی forceRefresh نیز نباید باعث مصرف مکرر اعتبار API شود.
-        val minimumRefreshInterval = when (intervalMinutes) {
-            5 -> 60_000L
-            15 -> 60_000L
-            30 -> 2 * 60_000L
-            60 -> 5 * 60_000L
-            240 -> 15 * 60_000L
-            else -> 60 * 60_000L
+        val intervalMillis = if (intervalMinutes == 0) {
+            24L * 60L * 60L * 1000L
+        } else {
+            intervalMinutes.toLong() * 60_000L
         }
 
         var shouldStart = false
@@ -72,10 +66,25 @@ class XauCandleRepository(
         val task = cacheMutex.withLock {
 
             val cached = cache[intervalMinutes]
+            val lastCandle = cached?.series?.candles?.maxByOrNull { it.openTime }
+            val nextRefreshAt = cached?.let { entry ->
+                val lastCloseExclusive = lastCandle?.let { it.closeTime + 1L } ?: 0L
+                val nextBoundaryAfterFetch =
+                    ((entry.savedAt / intervalMillis) + 1L) * intervalMillis + 5_000L
+                if (lastCloseExclusive > entry.savedAt) {
+                    lastCloseExclusive + 5_000L
+                } else {
+                    nextBoundaryAfterFetch
+                }
+            }
 
+            // زمان‌بندی بر اساس مرز واقعی کندل است، نه TTL ثابت و کوتاه.
+            // اگر منبع کندل جاری را نفرستاده باشد، فقط در مرز بعدی دوباره بررسی می‌کنیم.
             if (
                 cached != null &&
-                now - cached.savedAt < minimumRefreshInterval
+                !forceRefresh &&
+                nextRefreshAt != null &&
+                now < nextRefreshAt
             ) {
                 return@withLock CompletableDeferred(cached.series)
             }
@@ -90,7 +99,25 @@ class XauCandleRepository(
                 start = CoroutineStart.LAZY
             ) {
                 try {
-                    val result = fetchCandles(intervalMinutes)
+                    val outputSize = if (
+                        cached == null ||
+                        now - cached.savedAt > intervalMillis * 10L
+                    ) {
+                        5000
+                    } else {
+                        10
+                    }
+                    val fetched = fetchCandles(intervalMinutes, outputSize)
+                    val result = if (cached == null) {
+                        fetched
+                    } else {
+                        fetched.copy(
+                            candles = (cached.series.candles + fetched.candles)
+                                .distinctBy { it.openTime }
+                                .sortedBy { it.openTime }
+                                .takeLast(5000)
+                        )
+                    }
 
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
@@ -145,7 +172,8 @@ class XauCandleRepository(
     }
 
     private suspend fun fetchCandles(
-        intervalMinutes: Int
+        intervalMinutes: Int,
+        outputSize: Int
     ): CandleSeries = withContext(Dispatchers.IO) {
 
         val sourceInterval = when (intervalMinutes) {
@@ -161,7 +189,7 @@ class XauCandleRepository(
         val request = Request.Builder()
             .url(
                 "https://gold-analyzer-twelvedata.gole-atlasi2005.workers.dev/candles" +
-                    "?interval=$sourceInterval&outputsize=5000"
+                    "?interval=$sourceInterval&outputsize=$outputSize"
             )
             .header("Accept", "application/json")
             .header("X-Client-Token", BuildConfig.TWELVE_DATA_CLIENT_TOKEN)
