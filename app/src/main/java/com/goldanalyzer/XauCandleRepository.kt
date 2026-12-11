@@ -114,13 +114,7 @@ class XauCandleRepository(
             val lastAttempt = lastAttemptAt[intervalMinutes]
             val retryAfterFailureAt = lastAttempt
                 ?.takeIf { cached == null || it > cached.savedAt }
-                ?.let {
-                    if (intervalMinutes == 0) {
-                        nextDailyBoundaryAfter(it) + 5_000L
-                    } else {
-                        ((it / intervalMillis) + 1L) * intervalMillis + 5_000L
-                    }
-                }
+                ?.let { it + 30_000L }
 
             val lastCandle = cached?.series?.candles?.maxByOrNull { it.openTime }
             val cachedNextRefreshAt = cached?.let { entry ->
@@ -148,7 +142,7 @@ class XauCandleRepository(
                 retryAfterFailureAt != null &&
                 now < retryAfterFailureAt
             ) {
-                throw IOException("دریافت کندل‌های Twelve Data در تلاش قبلی ناموفق بود؛ بررسی بعدی پس از بسته‌شدن کندل انجام می‌شود.")
+                throw IOException("دریافت کندل‌های Twelve Data در تلاش قبلی ناموفق بود؛ تلاش مجدد حدود ۳۰ ثانیه بعد انجام می‌شود.")
             }
 
             // زمان‌بندی بر اساس مرز واقعی کندل است، نه TTL ثابت و کوتاه.
@@ -233,6 +227,10 @@ class XauCandleRepository(
 
         } catch (e: Exception) {
 
+            cacheMutex.withLock {
+                lastAttemptAt[intervalMinutes] = System.currentTimeMillis()
+            }
+
             val previous = cacheMutex.withLock {
                 cache[intervalMinutes]?.series
             }
@@ -273,10 +271,6 @@ class XauCandleRepository(
         currentCoroutineContext().ensureActive()
         awaitRequestRateSlot()
         currentCoroutineContext().ensureActive()
-        cacheMutex.withLock {
-            lastAttemptAt[intervalMinutes] = System.currentTimeMillis()
-        }
-
         try {
             httpClient.newCall(request).execute().use { response ->
                 currentCoroutineContext().ensureActive()
