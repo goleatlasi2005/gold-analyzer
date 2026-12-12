@@ -225,22 +225,35 @@ object SignalEngine {
             }
         }
 
-        if (senkouA != null && senkouB != null) {
-            val cloudTop = maxOf(senkouA, senkouB)
-            val cloudBottom = minOf(senkouA, senkouB)
+        // برای مقایسه قیمت فعلی با ابر قابل مشاهده، از مقادیر ۲۶ کندل قبل استفاده می‌کنیم.
+        val visibleCloudIndex = last - 26
+        val visibleCloud = AdvancedIndicators.ichimoku(validCandles)
+            .getOrNull(visibleCloudIndex)
+
+        val cloudPosition = if (
+            visibleCloud?.senkouA != null &&
+            visibleCloud.senkouB != null
+        ) {
+            val cloudTop = maxOf(
+                visibleCloud.senkouA,
+                visibleCloud.senkouB
+            )
+            val cloudBottom = minOf(
+                visibleCloud.senkouA,
+                visibleCloud.senkouB
+            )
 
             when {
-                price > cloudTop -> {
-                    score += 6
-                    reasons.add("قیمت بالاتر از ابر ایچیموکو است")
-                }
-
-                price < cloudBottom -> {
-                    score -= 6
-                    reasons.add("قیمت پایین‌تر از ابر ایچیموکو است")
-                }
+                price > cloudTop -> "بالای ابر ایچیموکو"
+                price < cloudBottom -> "پایین ابر ایچیموکو"
+                else -> "داخل ابر ایچیموکو"
             }
+        } else {
+            "ابر ایچیموکو: داده کافی نیست"
         }
+
+        // موقعیت ابر فقط در توضیح روند استفاده می‌شود؛ امتیاز سیگنال را تغییر نمی‌دهد.
+        reasons.add(cloudPosition)
 
         // Bollinger Bands
         when {
@@ -282,41 +295,8 @@ object SignalEngine {
             }
         }
 
-        // Fibonacci support and resistance
-        if (fibonacci != null) {
-            val nearestLevel = fibonacci.levels.values.minByOrNull {
-                abs(price - it)
-            }
-
-            if (nearestLevel != null) {
-                val tolerance = maxOf(atr * 0.35, price * 0.002)
-                val distance = abs(price - nearestLevel)
-
-                if (distance <= tolerance) {
-                    when {
-                        price > nearestLevel -> {
-                            score += 5
-                            reasons.add(
-                                "قیمت به سطح حمایتی فیبوناچی نزدیک است"
-                            )
-                        }
-
-                        price < nearestLevel -> {
-                            score -= 5
-                            reasons.add(
-                                "قیمت به سطح مقاومتی فیبوناچی نزدیک است"
-                            )
-                        }
-
-                        else -> {
-                            reasons.add(
-                                "قیمت روی یکی از سطوح فیبوناچی قرار دارد"
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // فیبوناچی در موتور امتیازدهی سیگنال دخالت ندارد.
+        // سطوح آن در بخش مستقل حمایت و مقاومت نمایش داده می‌شوند.
 
         // Volume confirmation
         val previousVolumes = validCandles
@@ -374,7 +354,7 @@ object SignalEngine {
             else -> SignalType.HOLD
         }
 
-        val trend = when {
+        val baseTrend = when {
             ema20 > ema50 && ema50 > emaLong &&
                 (adx ?: 0.0) >= 20.0 -> "صعودی قوی"
 
@@ -385,6 +365,7 @@ object SignalEngine {
             ema20 < ema50 -> "نزولی"
             else -> "خنثی"
         }
+        val trend = "$baseTrend | $cloudPosition"
 
         // Risk management
         val stopDistance = atr * 1.5
