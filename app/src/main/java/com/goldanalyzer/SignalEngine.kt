@@ -225,18 +225,20 @@ object SignalEngine {
         // برای مقایسه قیمت فعلی با ابر قابل مشاهده، از مقادیر ۲۶ کندل قبل استفاده می‌کنیم.
         val visibleCloudIndex = last - 26
         val visibleCloud = ichimokuSeries.getOrNull(visibleCloudIndex)
+        val visibleSenkouA = visibleCloud?.senkouA
+        val visibleSenkouB = visibleCloud?.senkouB
 
         val cloudPosition = if (
-            visibleCloud?.senkouA != null &&
-            visibleCloud.senkouB != null
+            visibleSenkouA != null &&
+            visibleSenkouB != null
         ) {
             val cloudTop = maxOf(
-                visibleCloud.senkouA,
-                visibleCloud.senkouB
+                visibleSenkouA,
+                visibleSenkouB
             )
             val cloudBottom = minOf(
-                visibleCloud.senkouA,
-                visibleCloud.senkouB
+                visibleSenkouA,
+                visibleSenkouB
             )
 
             when {
