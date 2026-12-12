@@ -242,6 +242,46 @@ object SupportResistanceEngine {
 
         // فیبوناچی فقط به‌عنوان ناحیه مرجع حمایت/مقاومت استفاده می‌شود،
         // نه به‌عنوان امتیاز جهت‌دار برای سیگنال خرید یا فروش.
+        // EMA200 فقط به‌عنوان سطح مرجع داینامیک نمایش داده می‌شود؛
+        // در امتیازدهی یا تولید سیگنال هیچ دخالتی ندارد.
+        val ema200Level = if (closes.size >= 200) {
+            TechnicalIndicators.ema(closes, 200)
+                .lastOrNull()
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { price ->
+                    val distancePercent =
+                        abs(currentPrice - price) / currentPrice * 100.0
+
+                    // اگر EMA200 با یکی از سطوح داینامیک موجود تقریباً هم‌پوشانی
+                    // داشته باشد، سطح تکراری ایجاد نمی‌کنیم.
+                    val overlapsExistingDynamic = dynamicLevels.any {
+                        abs(it.price - price) <= tolerance
+                    }
+
+                    if (
+                        distancePercent.isFinite() &&
+                        !overlapsExistingDynamic
+                    ) {
+                        SupportResistanceLevel(
+                            price = price,
+                            kind = "داینامیک / EMA200",
+                            side = if (price <= currentPrice) {
+                                LevelSide.SUPPORT
+                            } else {
+                                LevelSide.RESISTANCE
+                            },
+                            touches = 0,
+                            strength = 50,
+                            distancePercent = distancePercent
+                        )
+                    } else {
+                        null
+                    }
+                }
+        } else {
+            null
+        }
+
         val fibonacciLevels = AdvancedIndicators.fibonacci(
             recent,
             lookback = minOf(100, recent.size)
