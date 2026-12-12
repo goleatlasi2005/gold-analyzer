@@ -77,6 +77,7 @@ class XauCandleRepository(
     }
     private val cache = mutableMapOf<Int, CacheEntry>()
     private val lastAttemptAt = mutableMapOf<Int, Long>()
+    private val lastFailureMessage = mutableMapOf<Int, String>()
     private val inFlight = mutableMapOf<Int, Deferred<CandleSeries>>()
 
     private val requestScope =
@@ -142,7 +143,11 @@ class XauCandleRepository(
                 retryAfterFailureAt != null &&
                 now < retryAfterFailureAt
             ) {
-                throw IOException("دریافت کندل‌های Twelve Data در تلاش قبلی ناموفق بود؛ تلاش مجدد حدود ۳۰ ثانیه بعد انجام می‌شود.")
+                val previousFailure = lastFailureMessage[intervalMinutes]
+                    ?: "علت خطای قبلی ثبت نشده است."
+                throw IOException(
+                    "دریافت کندل‌های انس در تلاش قبلی ناموفق بود. علت ثبت‌شده: $previousFailure. تلاش مجدد خودکار حدود ۳۰ ثانیه پس از خطا انجام می‌شود."
+                )
             }
 
             // زمان‌بندی بر اساس مرز واقعی کندل است، نه TTL ثابت و کوتاه.
@@ -192,6 +197,8 @@ class XauCandleRepository(
                             series = result,
                             savedAt = System.currentTimeMillis()
                         )
+                        lastAttemptAt.remove(intervalMinutes)
+                        lastFailureMessage.remove(intervalMinutes)
                     }
 
                     result
@@ -229,6 +236,8 @@ class XauCandleRepository(
 
             cacheMutex.withLock {
                 lastAttemptAt[intervalMinutes] = System.currentTimeMillis()
+                lastFailureMessage[intervalMinutes] =
+                    e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
             }
 
             val previous = cacheMutex.withLock {
