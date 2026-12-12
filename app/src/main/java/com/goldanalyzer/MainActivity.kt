@@ -2065,7 +2065,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                         )
                         val mesghalStaticLevels =
                             mesghalSupportResistanceLevels.filter {
-                                it.kind == "استاتیک"
+                                it.kind.startsWith("استاتیک")
                             }
                         if (mesghalStaticLevels.isEmpty()) {
                             Text("سطح استاتیک نزدیک و معتبری پیدا نشد.", color = TextGray)
@@ -2137,7 +2137,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
 
         val xauStaticLevels =
             xauSupportResistanceLevels.filter {
-                it.kind == "استاتیک"
+                it.kind.startsWith("استاتیک")
             }
 
         if (xauStaticLevels.isEmpty()) {
@@ -2219,7 +2219,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
 
                     val staticLevels =  
                         supportResistanceLevels.filter {  
-                            it.kind == "استاتیک"  
+                            it.kind.startsWith("استاتیک")  
                         }  
 
                     if (staticLevels.isEmpty()) {  
