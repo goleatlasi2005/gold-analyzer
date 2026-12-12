@@ -321,7 +321,7 @@ object SupportResistanceEngine {
             }
         }.orEmpty()
 
-        return (staticLevels + dynamicLevels + fibonacciLevels)
+        return (staticLevels + dynamicLevels + listOfNotNull(ema200Level) + fibonacciLevels)
             .sortedBy { it.distancePercent }
             .take(12)
     }
