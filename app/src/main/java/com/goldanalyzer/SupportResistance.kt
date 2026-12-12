@@ -185,11 +185,23 @@ object SupportResistanceEngine {
             ?.takeIf { it.isFinite() && it > 0.0 }
             ?.let { dynamicValues.add(it) }
 
-        AdvancedIndicators.ichimoku(recent)
-            .lastOrNull()
+        val ichimoku = AdvancedIndicators.ichimoku(recent)
+        ichimoku.lastOrNull()
             ?.kijun
             ?.takeIf { it.isFinite() && it > 0.0 }
             ?.let { dynamicValues.add(it) }
+
+        // ابر قابل مشاهده در کندل فعلی، از مقادیر محاسبه‌شده ۲۶ کندل قبل می‌آید.
+        val visibleCloudIndex = ichimoku.lastIndex - 26
+        if (visibleCloudIndex >= 0) {
+            val visibleCloud = ichimoku[visibleCloudIndex]
+            visibleCloud.senkouA
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { dynamicValues.add(it) }
+            visibleCloud.senkouB
+                ?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { dynamicValues.add(it) }
+        }
 
         val dynamicLevels = dynamicValues
             .distinctBy {
@@ -225,7 +237,48 @@ object SupportResistanceEngine {
                 )
             }
 
-        return (staticLevels + dynamicLevels)
+        // فیبوناچی فقط به‌عنوان ناحیه مرجع حمایت/مقاومت استفاده می‌شود،
+        // نه به‌عنوان امتیاز جهت‌دار برای سیگنال خرید یا فروش.
+        val fibonacciLevels = AdvancedIndicators.fibonacci(
+            recent,
+            lookback = minOf(100, recent.size)
+        )?.let { fib ->
+            val range = fib.high - fib.low
+            val ratios = listOf(0.236, 0.382, 0.5, 0.618, 0.786)
+
+            ratios.mapNotNull { ratio ->
+                val price = fib.high - range * ratio
+                if (!price.isFinite() || price <= 0.0) {
+                    return@mapNotNull null
+                }
+
+                val distancePercent =
+                    abs(currentPrice - price) / currentPrice * 100.0
+
+                // فقط سطوحی که در فاصله عملی و نزدیک قیمت فعلی هستند نمایش داده شوند.
+                if (
+                    !distancePercent.isFinite() ||
+                    distancePercent > maxOf(1.5, atr * 3.0 / currentPrice * 100.0)
+                ) {
+                    return@mapNotNull null
+                }
+
+                SupportResistanceLevel(
+                    price = price,
+                    kind = "استاتیک / فیبوناچی",
+                    side = if (price <= currentPrice) {
+                        LevelSide.SUPPORT
+                    } else {
+                        LevelSide.RESISTANCE
+                    },
+                    touches = 0,
+                    strength = 50,
+                    distancePercent = distancePercent
+                )
+            }
+        }.orEmpty()
+
+        return (staticLevels + dynamicLevels + fibonacciLevels)
             .sortedBy { it.distancePercent }
             .take(12)
     }
