@@ -95,8 +95,8 @@ object SignalEngine {
         val currentStochastic = stochastic[last] ?: return null
         val previousStochastic = stochastic[last - 1]
 
-        val ichimoku = AdvancedIndicators.ichimoku(validCandles)[last]
-        val fibonacci = AdvancedIndicators.fibonacci(validCandles)
+        val ichimokuSeries = AdvancedIndicators.ichimoku(validCandles)
+        val ichimoku = ichimokuSeries[last]
 
         if (
             price <= 0.0 ||
@@ -212,9 +212,6 @@ object SignalEngine {
         // Ichimoku
         val tenkan = ichimoku.tenkan
         val kijun = ichimoku.kijun
-        val senkouA = ichimoku.senkouA
-        val senkouB = ichimoku.senkouB
-
         if (tenkan != null && kijun != null) {
             if (tenkan > kijun) {
                 score += 6
@@ -227,8 +224,7 @@ object SignalEngine {
 
         // برای مقایسه قیمت فعلی با ابر قابل مشاهده، از مقادیر ۲۶ کندل قبل استفاده می‌کنیم.
         val visibleCloudIndex = last - 26
-        val visibleCloud = AdvancedIndicators.ichimoku(validCandles)
-            .getOrNull(visibleCloudIndex)
+        val visibleCloud = ichimokuSeries.getOrNull(visibleCloudIndex)
 
         val cloudPosition = if (
             visibleCloud?.senkouA != null &&
