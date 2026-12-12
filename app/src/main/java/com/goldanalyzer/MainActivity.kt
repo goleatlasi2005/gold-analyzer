@@ -2086,7 +2086,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                         )
                         val mesghalDynamicLevels =
                             mesghalSupportResistanceLevels.filter {
-                                it.kind == "داینامیک"
+                                it.kind.startsWith("داینامیک")
                             }
                         if (mesghalDynamicLevels.isEmpty()) {
                             Text("سطح داینامیک در دسترس نیست.", color = TextGray)
@@ -2162,7 +2162,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
 
         val xauDynamicLevels =
             xauSupportResistanceLevels.filter {
-                it.kind == "داینامیک"
+                it.kind.startsWith("داینامیک")
             }
 
         if (xauDynamicLevels.isEmpty()) {
@@ -2177,7 +2177,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
         }
 
         Text(
-            "سطوح استاتیک از سقف‌ها و کف‌های چرخشی و فیبوناچی، و سطوح داینامیک از EMA20، EMA50، کیجون و مرزهای ابر ایچیموکو محاسبه می‌شوند.",
+            "سطوح استاتیک از سقف‌ها و کف‌های چرخشی و فیبوناچی، و سطوح داینامیک از EMA20، EMA50، EMA200، کیجون و مرزهای ابر ایچیموکو محاسبه می‌شوند.",
             color = TextGray,
             fontSize = 11.sp
         )
@@ -2244,7 +2244,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
 
                     val dynamicLevels =  
                         supportResistanceLevels.filter {  
-                            it.kind == "داینامیک"  
+                            it.kind.startsWith("داینامیک")  
                         }  
 
                     if (dynamicLevels.isEmpty()) {  
@@ -2260,7 +2260,7 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
 
                     Text(  
                         "سطوح استاتیک از سقف‌ها و کف‌های چرخشی قیمت " +  
-                            "و سطوح داینامیک از EMA20، EMA50 و کیجون ایچیموکو محاسبه می‌شوند.",  
+                            "و سطوح داینامیک از EMA20، EMA50، EMA200، کیجون و مرزهای ابر ایچیموکو محاسبه می‌شوند.",  
                         color = TextGray,  
                         fontSize = 11.sp  
                     )  
