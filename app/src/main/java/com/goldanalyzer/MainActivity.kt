@@ -3402,7 +3402,7 @@ private fun SpotPriceSourceDrawer(
     loading: Boolean,
     sourceUrl: String
 ) {
-    var expanded by remember { mutableStateOf(true) }
+    var expanded by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
     Card(
@@ -3485,7 +3485,7 @@ private fun XauAnalysisPriceDrawer(
     quote: GoldSpotQuote?,
     loading: Boolean
 ) {
-    var expanded by remember { mutableStateOf(true) }
+    var expanded by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
     Card(
