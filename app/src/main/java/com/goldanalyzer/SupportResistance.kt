@@ -19,14 +19,17 @@ data class SupportResistanceLevel(
 object SupportResistanceEngine {
 
     fun analyze(
-        candles: List<Candle>
+        candles: List<Candle>,
+        nowMillis: Long = System.currentTimeMillis()
     ): List<SupportResistanceLevel> {
 
+        // دقیقاً مانند موتور سیگنال، فقط کندل‌های کاملاً بسته‌شده وارد تحلیل می‌شوند.
         val validCandles = candles
             .asSequence()
             .filter { candle ->
                 candle.openTime > 0L &&
                     candle.closeTime > candle.openTime &&
+                    candle.closeTime <= nowMillis &&
                     candle.open.isFinite() &&
                     candle.high.isFinite() &&
                     candle.low.isFinite() &&
