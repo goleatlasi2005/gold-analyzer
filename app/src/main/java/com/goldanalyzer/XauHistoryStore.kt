@@ -225,11 +225,20 @@ internal class XauHistoryStore(context: Context) :
                     }
                 }
 
-                val requiredIntervals = listOf(5, 15, 30, 60, 240, 0)
-                check(requiredIntervals.all { (counts[it] ?: 0) > 0 }) {
-                    "بسته تاریخچه اولیه انس ناقص است."
+                val expectedCounts = mapOf(
+                    5 to 36_132,
+                    15 to 12_044,
+                    30 to 6_022,
+                    60 to 3_011,
+                    240 to 769,
+                    0 to 250
+                )
+                check(expectedCounts.all { (interval, expected) ->
+                    counts[interval] == expected
+                }) {
+                    "تعداد کندل‌های بسته تاریخچه با نسخه بررسی‌شده مطابقت ندارد: $counts"
                 }
-                requiredIntervals.forEach {
+                expectedCounts.keys.forEach {
                     writeMetadata(db, fetchedAtKey(it), "0")
                 }
                 writeMetadata(db, SEED_VERSION_KEY, SEED_VERSION.toString())
