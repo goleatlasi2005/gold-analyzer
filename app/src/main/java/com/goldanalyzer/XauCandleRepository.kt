@@ -293,7 +293,7 @@ class XauCandleRepository(
                     "?interval=$sourceInterval&outputsize=$outputSize"
             )
             .header("Accept", "application/json")
-            .header("X-Proxy-Token", BuildConfig.TWELVE_DATA_CLIENT_TOKEN)
+            .header("X-Client-Token", BuildConfig.TWELVE_DATA_CLIENT_TOKEN)
             .get()
             .build()
 
