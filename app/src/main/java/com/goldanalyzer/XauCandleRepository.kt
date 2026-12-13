@@ -71,8 +71,9 @@ class XauCandleRepository(
                     return@withLock
                 }
 
+                val oldestRequestAt = requestStartTimes.peekFirst() ?: now
                 val waitMillis =
-                    60_000L - (now - requestStartTimes.peekFirst()) + 100L
+                    60_000L - (now - oldestRequestAt) + 100L
                 delay(waitMillis.coerceAtLeast(100L))
             }
         }
