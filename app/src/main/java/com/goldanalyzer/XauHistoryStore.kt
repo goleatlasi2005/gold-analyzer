@@ -85,7 +85,7 @@ internal class XauHistoryStore(context: Context) :
         }
 
         if (candles.isEmpty()) return null
-        val savedAt = readMetadata(db, fetchedAtKey(intervalMinutes)).toLongOrNull() ?: 0L
+        val savedAt = readMetadata(db, fetchedAtKey(intervalMinutes))?.toLongOrNull() ?: 0L
         return XauStoredSeries(
             series = CandleSeries(
                 symbol = "XAUUSD",
