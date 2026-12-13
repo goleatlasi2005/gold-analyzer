@@ -201,7 +201,8 @@ val ayiarRepository = remember { AyiarRepository() }
 val ayiarMarketRepository = remember {
     AyiarMarketCandleRepository(ayiarRepository)
 }
-val xauCandleRepository = remember { XauCandleRepository() }
+val appContext = LocalContext.current.applicationContext
+val xauCandleRepository = remember(appContext) { XauCandleRepository(context = appContext) }
 val mesghalRepository = remember { MesghalRepository() }
 val dollarRepository = remember { DollarRepository(talasanjRepository) }
 val mesghalCandleRepository = remember {
