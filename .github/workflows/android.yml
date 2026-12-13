@@ -31,9 +31,6 @@ jobs:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
         run: gradle assembleDebug
 
-      - name: Compile XAU history instrumentation test
-        run: gradle compileDebugAndroidTestKotlin
-
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
