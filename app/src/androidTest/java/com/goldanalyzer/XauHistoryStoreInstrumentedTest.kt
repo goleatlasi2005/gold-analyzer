@@ -1,6 +1,5 @@
 package com.goldanalyzer
 
-import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -60,19 +59,8 @@ class XauHistoryStoreInstrumentedTest {
         try {
             val persisted = reopenedStore.readSeries(5)!!.series.candles
             assertEquals(36_133, persisted.size)
-            assertEquals(
-                persisted.last().openTime,
-                persisted.lastOrNull()?.openTime
-            )
-            assertEquals(
-                persisted.last().openTime,
-                persisted.maxOf { it.openTime }
-            )
-            assertEquals(
-                persisted.last().close,
-                persisted.lastOrNull()?.close ?: Double.NaN,
-                0.0
-            )
+            assertEquals(nextOpen, persisted.last().openTime)
+            assertEquals(appended.close, persisted.last().close, 0.0)
         } finally {
             reopenedStore.close()
             context.deleteDatabase("xau_history.db")
