@@ -25,6 +25,8 @@ class XauHistoryStoreInstrumentedTest {
             0 to 250
         )
 
+        var appendedOpenTime = 0L
+        var appendedClose = 0.0
         val firstStore = XauHistoryStore(context)
         try {
             expectedCounts.forEach { (interval, expectedCount) ->
@@ -41,6 +43,7 @@ class XauHistoryStoreInstrumentedTest {
             val m5 = firstStore.readSeries(5)!!.series.candles
             val last = m5.last()
             val nextOpen = last.openTime + 5L * 60_000L
+            appendedOpenTime = nextOpen
             val appended = Candle(
                 openTime = nextOpen,
                 open = last.close,
@@ -50,6 +53,7 @@ class XauHistoryStoreInstrumentedTest {
                 volume = 0.0,
                 closeTime = nextOpen + 5L * 60_000L - 1L
             )
+            appendedClose = appended.close
             firstStore.upsert(5, listOf(appended), System.currentTimeMillis())
         } finally {
             firstStore.close()
@@ -59,8 +63,8 @@ class XauHistoryStoreInstrumentedTest {
         try {
             val persisted = reopenedStore.readSeries(5)!!.series.candles
             assertEquals(36_133, persisted.size)
-            assertEquals(nextOpen, persisted.last().openTime)
-            assertEquals(appended.close, persisted.last().close, 0.0)
+            assertEquals(appendedOpenTime, persisted.last().openTime)
+            assertEquals(appendedClose, persisted.last().close, 0.0)
         } finally {
             reopenedStore.close()
             context.deleteDatabase("xau_history.db")
