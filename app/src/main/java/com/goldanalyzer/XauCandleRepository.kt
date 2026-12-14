@@ -100,6 +100,10 @@ class XauCandleRepository(
         forceRefresh: Boolean
     ): CandleSeries = withContext(Dispatchers.IO) {
 
+        if (!XauMarketSchedule.isOpen()) {
+            throw IOException("بازار انس در این ساعت تعطیل است؛ دریافت و تحلیل کندل‌ها تا زمان بازگشایی متوقف شد.")
+        }
+
         require(intervalMinutes in listOf(5, 15, 30, 60, 240, 0)) {
             "تایم‌فریم انس معتبر نیست"
         }
@@ -300,6 +304,9 @@ class XauCandleRepository(
         currentCoroutineContext().ensureActive()
         awaitRequestRateSlot()
         currentCoroutineContext().ensureActive()
+        if (!XauMarketSchedule.isOpen()) {
+            throw IOException("بازار انس هنگام انتظار برای نوبت درخواست تعطیل شد؛ درخواست Twelve Data ارسال نشد.")
+        }
         try {
             httpClient.newCall(request).execute().use { response ->
                 currentCoroutineContext().ensureActive()
