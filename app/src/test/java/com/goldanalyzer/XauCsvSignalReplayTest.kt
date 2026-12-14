@@ -332,7 +332,9 @@ class XauCsvSignalReplayTest {
         val supportSpreadAtr: Double,
         val resistanceSpreadAtr: Double,
         val supportReactionAtr: Double,
-        val resistanceReactionAtr: Double
+        val resistanceReactionAtr: Double,
+        val boundaryOutcome: String,
+        val barsToBoundaryEvent: Int
     )
 
     private data class PivotPoint(val index: Int, val price: Double)
@@ -405,6 +407,52 @@ class XauCsvSignalReplayTest {
                 )
             }
         }
+    }
+
+    /**
+     * Retrospective label only: after a range signal, classify the first boundary
+     * breach using up to 20 subsequent completed closes. Two consecutive closes
+     * beyond the boundary confirm acceptance; a return inside within five bars
+     * labels a failed break. This label is never used to create a trade.
+     */
+    private fun classifyBoundaryOutcome(
+        rows: List<Row>, signalIndex: Int, support: Double, resistance: Double, atr: Double
+    ): Pair<String, Int> {
+        val horizon = 20
+        val confirmationWindow = 5
+        val end = minOf(rows.lastIndex, signalIndex + horizon)
+        if (end - signalIndex < horizon) return "CENSORED" to (end - signalIndex)
+        val buffer = atr * 0.35
+        var direction = 0
+        var firstBreach = -1
+        for (k in (signalIndex + 1)..end) {
+            val close = rows[k].close
+            val side = when {
+                close > resistance + buffer -> 1
+                close < support - buffer -> -1
+                else -> 0
+            }
+            if (side != 0) { direction = side; firstBreach = k; break }
+        }
+        if (firstBreach < 0) return "NO_BREAK_20" to horizon
+        val label = if (direction > 0) "UP" else "DOWN"
+        val confirmEnd = minOf(end, firstBreach + confirmationWindow)
+        var consecutiveOutside = 1
+        for (k in (firstBreach + 1)..confirmEnd) {
+            val close = rows[k].close
+            val stillOutside = if (direction > 0) close > resistance + buffer
+                else close < support - buffer
+            if (stillOutside) {
+                consecutiveOutside++
+                if (consecutiveOutside >= 2) return "CONFIRMED_${label}_BREAK" to (k - signalIndex)
+            } else {
+                val backInside = if (direction > 0) close <= resistance + buffer
+                    else close >= support - buffer
+                if (backInside) return "FAILED_${label}_BREAK" to (k - signalIndex)
+                consecutiveOutside = 0
+            }
+        }
+        return "UNRESOLVED_${label}_BREACH" to (firstBreach - signalIndex)
     }
 
     private fun replayPivotRange(rows: List<Row>, config: Config): List<RangeTrade> {
@@ -504,6 +552,7 @@ class XauCsvSignalReplayTest {
             val closeLocation = ((bar.close - bar.low) / candleSpan).coerceIn(0.0, 1.0)
             val penetrationAtr = if (isBuy) (support.center - bar.low) / atr
                 else (bar.high - resistance.center) / atr
+            val boundaryLabel = classifyBoundaryOutcome(rows, i, support.center, resistance.center, atr)
             trades += RangeTrade(
                 entryDate = entryBar.date,
                 exitDate = rows[exitIndex].date,
@@ -523,7 +572,9 @@ class XauCsvSignalReplayTest {
                 supportSpreadAtr = support.spreadAtr,
                 resistanceSpreadAtr = resistance.spreadAtr,
                 supportReactionAtr = support.medianReactionAtr,
-                resistanceReactionAtr = resistance.medianReactionAtr
+                resistanceReactionAtr = resistance.medianReactionAtr,
+                boundaryOutcome = boundaryLabel.first,
+                barsToBoundaryEvent = boundaryLabel.second
             )
             i = exitIndex + 1
         }
@@ -557,6 +608,11 @@ class XauCsvSignalReplayTest {
         val monthly = oos.groupBy { it.entryDate.withDayOfMonth(1) }.toSortedMap()
             .entries.joinToString(" | ") { (month, group) -> stats(month.toString(), group) }
         val touchInfo = oos.joinToString { "S${it.supportTouches}/R${it.resistanceTouches}" }
+        val boundaryOutcomeStats = oos.groupBy { it.boundaryOutcome }.toSortedMap().entries.joinToString(" | ") { (label, group) ->
+            bucket(label, group) + ", medianBarsToEvent=" + group.map { it.barsToBoundaryEvent }.sorted().let { values ->
+                if (values.isEmpty()) 0 else values[values.size / 2]
+            }
+        }
         fun bucket(label: String, group: List<RangeTrade>): String = stats(label, group)
         val widthBuckets = listOf(
             "2.5-4ATR" to oos.filter { it.rangeWidthAtr < 4.0 },
@@ -633,7 +689,8 @@ class XauCsvSignalReplayTest {
             " | CANDLE_BODY " + candleBuckets + " | CLOSE_LOCATION " + sideCloseBuckets +
             " | BOUNDARY_PENETRATION " + penetrationBuckets + " | HOLD " + holdBuckets +
             " | ZONE_AGE " + zoneAgeBuckets + " | ZONE_COHERENCE " + zoneSpreadBuckets +
-            " | ZONE_REACTION " + reactionBuckets + " | TOUCHES " + touchInfo
+            " | ZONE_REACTION " + reactionBuckets + " | BOUNDARY_OUTCOME " + boundaryOutcomeStats +
+            " | TOUCHES " + touchInfo
     }
 
     private fun regimeDirectionStats(name: String, trades: List<Trade>): String {
