@@ -326,7 +326,13 @@ class XauCsvSignalReplayTest {
         val candleBodyRatio: Double,
         val closeLocation: Double,
         val boundaryPenetrationAtr: Double,
-        val barsHeld: Int
+        val barsHeld: Int,
+        val supportAgeBars: Int,
+        val resistanceAgeBars: Int,
+        val supportSpreadAtr: Double,
+        val resistanceSpreadAtr: Double,
+        val supportReactionAtr: Double,
+        val resistanceReactionAtr: Double
     )
 
     private data class PivotPoint(val index: Int, val price: Double)
@@ -334,7 +340,9 @@ class XauCsvSignalReplayTest {
         val center: Double,
         val touches: Int,
         val firstIndex: Int,
-        val lastIndex: Int
+        val lastIndex: Int,
+        val spreadAtr: Double,
+        val medianReactionAtr: Double
     )
 
     /**
@@ -343,7 +351,14 @@ class XauCsvSignalReplayTest {
      * Pivot prices are clustered into zones; the nearest confirmed support below
      * and resistance above the current close are selected, not the lookback extremes.
      */
-    private fun clusterPivotZones(points: List<PivotPoint>, tolerance: Double): List<PriceZone> {
+    private fun clusterPivotZones(
+        points: List<PivotPoint>,
+        tolerance: Double,
+        rows: List<Row>,
+        currentIndex: Int,
+        isSupport: Boolean,
+        currentAtr: Double
+    ): List<PriceZone> {
         if (points.isEmpty() || tolerance <= 0.0) return emptyList()
         val sorted = points.sortedBy { it.price }
         val groups = mutableListOf<MutableList<PivotPoint>>()
@@ -363,12 +378,32 @@ class XauCsvSignalReplayTest {
                     independent += point
                 }
             }
-            if (independent.size < 2) null else PriceZone(
-                center = independent.map { it.price }.sorted().let { it[it.size / 2] },
-                touches = independent.size,
-                firstIndex = independent.first().index,
-                lastIndex = independent.last().index
-            )
+            if (independent.size < 2) null else {
+                // Measure reactions only over five fully observed bars after each pivot.
+                // This deliberately excludes the still-forming/partially observed reaction.
+                val reactions = independent
+                    .filter { it.index + 5 <= currentIndex }
+                    .map { point ->
+                        val after = rows.subList(point.index + 1, point.index + 6)
+                        val excursion = if (isSupport) {
+                            after.maxOf { it.high } - point.price
+                        } else {
+                            point.price - after.minOf { it.low }
+                        }
+                        (excursion / currentAtr).coerceAtLeast(0.0)
+                    }.sorted()
+                val medianReaction = if (reactions.isEmpty()) 0.0 else
+                    reactions[reactions.size / 2]
+                val prices = independent.map { it.price }
+                PriceZone(
+                    center = prices.sorted().let { it[it.size / 2] },
+                    touches = independent.size,
+                    firstIndex = independent.first().index,
+                    lastIndex = independent.last().index,
+                    spreadAtr = (prices.maxOrNull()!! - prices.minOrNull()!!) / currentAtr,
+                    medianReactionAtr = medianReaction
+                )
+            }
         }
     }
 
@@ -402,8 +437,8 @@ class XauCsvSignalReplayTest {
             }
 
             val tolerance = atr * 0.35
-            val supportZones = clusterPivotZones(lows, tolerance)
-            val resistanceZones = clusterPivotZones(highs, tolerance)
+            val supportZones = clusterPivotZones(lows, tolerance, rows, i, true, atr)
+            val resistanceZones = clusterPivotZones(highs, tolerance, rows, i, false, atr)
             val close = rows[i].close
             val support = supportZones.filter { it.center < close }
                 .maxByOrNull { it.center }
@@ -482,7 +517,13 @@ class XauCsvSignalReplayTest {
                 candleBodyRatio = bodyRatio,
                 closeLocation = closeLocation,
                 boundaryPenetrationAtr = penetrationAtr,
-                barsHeld = exitIndex - i
+                barsHeld = exitIndex - i,
+                supportAgeBars = i - support.lastIndex,
+                resistanceAgeBars = i - resistance.lastIndex,
+                supportSpreadAtr = support.spreadAtr,
+                resistanceSpreadAtr = resistance.spreadAtr,
+                supportReactionAtr = support.medianReactionAtr,
+                resistanceReactionAtr = resistance.medianReactionAtr
             )
             i = exitIndex + 1
         }
@@ -553,6 +594,37 @@ class XauCsvSignalReplayTest {
             "held_4-10bars" to oos.filter { it.barsHeld in 4..10 },
             "held_gt10bars" to oos.filter { it.barsHeld > 10 }
         ).joinToString(" | ") { bucket(it.first, it.second) }
+        val zoneAgeBuckets = listOf(
+            "fresh_le20" to oos.filter { maxOf(it.supportAgeBars, it.resistanceAgeBars) <= 20 },
+            "age21_60" to oos.filter {
+                maxOf(it.supportAgeBars, it.resistanceAgeBars) in 21..60
+            },
+            "stale_gt60" to oos.filter { maxOf(it.supportAgeBars, it.resistanceAgeBars) > 60 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val zoneSpreadBuckets = listOf(
+            "coherent_le0.25ATR" to oos.filter {
+                maxOf(it.supportSpreadAtr, it.resistanceSpreadAtr) <= 0.25
+            },
+            "spread0.25_0.5ATR" to oos.filter {
+                maxOf(it.supportSpreadAtr, it.resistanceSpreadAtr) > 0.25 &&
+                    maxOf(it.supportSpreadAtr, it.resistanceSpreadAtr) <= 0.5
+            },
+            "dispersed_gt0.5ATR" to oos.filter {
+                maxOf(it.supportSpreadAtr, it.resistanceSpreadAtr) > 0.5
+            }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val reactionBuckets = listOf(
+            "weak_lt0.5ATR" to oos.filter {
+                minOf(it.supportReactionAtr, it.resistanceReactionAtr) < 0.5
+            },
+            "moderate_0.5_1ATR" to oos.filter {
+                minOf(it.supportReactionAtr, it.resistanceReactionAtr) >= 0.5 &&
+                    minOf(it.supportReactionAtr, it.resistanceReactionAtr) < 1.0
+            },
+            "strong_ge1ATR" to oos.filter {
+                minOf(it.supportReactionAtr, it.resistanceReactionAtr) >= 1.0
+            }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
         return "XAU_PIVOT_RANGE_V2 $name " + stats("ALL", trades) + " | " +
             stats("OOS", oos) + " | BUY " + stats("BUY", oos.filter { it.isBuy }) +
             " | SELL " + stats("SELL", oos.filter { !it.isBuy }) +
@@ -560,7 +632,8 @@ class XauCsvSignalReplayTest {
             " | RR " + rrBuckets + " | TOUCH " + touchBuckets +
             " | CANDLE_BODY " + candleBuckets + " | CLOSE_LOCATION " + sideCloseBuckets +
             " | BOUNDARY_PENETRATION " + penetrationBuckets + " | HOLD " + holdBuckets +
-            " | TOUCHES " + touchInfo
+            " | ZONE_AGE " + zoneAgeBuckets + " | ZONE_COHERENCE " + zoneSpreadBuckets +
+            " | ZONE_REACTION " + reactionBuckets + " | TOUCHES " + touchInfo
     }
 
     private fun regimeDirectionStats(name: String, trades: List<Trade>): String {
