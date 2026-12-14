@@ -309,7 +309,7 @@ class XauCandleRepository(
         }
         try {
             return@withContext XauMarketSession.runIfOpen(
-                isOpen = XauMarketSchedule::isOpen,
+                isOpen = { XauMarketSchedule.isOpen() },
                 closedMessage = "بازار انس هنگام آماده‌سازی درخواست تعطیل شد؛ درخواست Twelve Data ارسال نشد."
             ) {
                 httpClient.newCall(request).execute().use { response ->
