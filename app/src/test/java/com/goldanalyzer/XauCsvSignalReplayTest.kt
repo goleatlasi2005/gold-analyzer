@@ -409,15 +409,13 @@ class XauCsvSignalReplayTest {
             val widthAtr = width / atr
             if (widthAtr !in 2.5..10.0) { i++; continue }
 
-            // Reject directional regimes: modest EMA20 drift over ten bars, and ADX below 25.
+            // Reject directional regimes using only causal EMA20 drift over the prior ten bars.
             val closes = candles.map { it.close }
             val ema20 = TechnicalIndicators.ema(closes, 20)
             val emaNow = ema20.lastOrNull()
             val emaPrior = ema20.getOrNull((ema20.size - 11).coerceAtLeast(0))
-            val adx = TechnicalIndicators.adx(candles, 14).lastOrNull()
             if (emaNow == null || emaPrior == null ||
-                kotlin.math.abs(emaNow - emaPrior) > atr * 0.75 ||
-                (adx != null && adx >= 25.0)) {
+                kotlin.math.abs(emaNow - emaPrior) > atr * 0.75) {
                 i++; continue
             }
 
