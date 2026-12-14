@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  inspect-seed:
+  replay:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,21 +16,28 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Inspect committed XAU seed
+      - name: Verify the committed M5 seed matches the uploaded CSV
         run: |
           python - <<'PY'
           import gzip, hashlib, pathlib
-          p = pathlib.Path("app/src/main/assets/xau_history_seed.csv.gz")
-          raw = gzip.decompress(p.read_bytes())
-          print("DECOMPRESSED_SHA256", hashlib.sha256(raw).hexdigest())
-          print("DECOMPRESSED_BYTES", len(raw))
-          lines = raw.decode("utf-8-sig").splitlines()
-          print("HEADER", lines[0] if lines else "<empty>")
-          print("FIRST_ROWS", lines[1:4])
-          print("LINE_COUNT", len(lines))
+          raw = gzip.decompress(pathlib.Path("app/src/main/assets/xau_history_seed.csv.gz").read_bytes())
+          rows = [line for line in raw.decode("utf-8-sig").splitlines() if line.startswith("M5,")]
+          normalized = ("\\n".join(rows) + "\\n").encode()
+          digest = hashlib.sha256(normalized).hexdigest()
+          print("M5_ROWS", len(rows))
+          print("M5_NORMALIZED_SHA256", digest)
+          assert len(rows) == 36132, "Unexpected M5 row count in seed"
+          assert digest == "20542340ad967d2dd5849a26953c159eae6a78f4d3a615bdf799ff19f3982015", "Committed M5 seed differs from the uploaded M5_filtered_6m.csv"
+          print("PASS: committed M5 seed exactly matches the uploaded CSV after app volume normalization.")
           PY
-      - name: Compile and run Android unit tests
+      - name: Run production Kotlin SignalEngine replay
         env:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
-        run: |
-          gradle testDebugUnitTest
+        run: gradle testDebugUnitTest --tests com.goldanalyzer.XauM5ReplayTest
+      - name: Upload replay report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xau-m5-kotlin-replay-report
+          path: app/build/reports/xau-m5-replay.txt
+          if-no-files-found: warn
