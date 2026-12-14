@@ -26,6 +26,74 @@ jobs:
         with:
           gradle-version: "8.9"
 
+
+      - name: Fetch fresh M5 candles for untouched boundary validation
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, time, timedelta
+          from zoneinfo import ZoneInfo
+          import csv, json, os, subprocess, time as time_module
+          from pathlib import Path
+
+          tz = ZoneInfo("Asia/Tehran")
+          while True:
+              now = datetime.now(tz)
+              weekday = now.weekday()
+              t = now.time()
+              if weekday == 4 and t >= time(22, 55):
+                  target = (now + timedelta(days=3)).replace(hour=1, minute=0, second=0, microsecond=0)
+              elif weekday == 5:
+                  target = (now + timedelta(days=2)).replace(hour=1, minute=0, second=0, microsecond=0)
+              elif weekday == 6:
+                  target = (now + timedelta(days=1)).replace(hour=1, minute=0, second=0, microsecond=0)
+              elif t >= time(22, 55):
+                  target = (now + timedelta(days=1)).replace(hour=1, minute=0, second=0, microsecond=0)
+              elif t < time(1, 0):
+                  target = now.replace(hour=1, minute=0, second=0, microsecond=0)
+              else:
+                  break
+              seconds = max(1, int((target - now).total_seconds()))
+              print(f"XAU market closed in Tehran time; waiting {seconds}s until {target.isoformat()}", flush=True)
+              time_module.sleep(seconds)
+
+          token = os.environ.get("TWELVE_DATA_CLIENT_TOKEN", "")
+          if not token:
+              raise SystemExit("Missing TWELVE_DATA_CLIENT_TOKEN repository secret")
+          url = "https://gold-analyzer-twelvedata.gole-atlasi2005.workers.dev/candles?interval=5min&outputsize=5000"
+          subprocess.run([
+              "curl", "--fail", "--silent", "--show-error", "--retry", "3",
+              "--retry-delay", "5", "-H", f"X-Client-Token: {token}",
+              "-H", "Accept: application/json", url, "-o", "/tmp/xau_m5_live.json"
+          ], check=True)
+          with open("/tmp/xau_m5_live.json", encoding="utf-8") as f:
+              payload = json.load(f)
+          if payload.get("status") != "ok" or not isinstance(payload.get("values"), list):
+              raise SystemExit(f"Invalid Twelve Data worker response: {payload.get('message', 'unknown error')}")
+          rows = []
+          now_utc = datetime.now(ZoneInfo("UTC")).replace(tzinfo=None)
+          for item in payload["values"]:
+              stamp = item.get("datetime")
+              if not stamp:
+                  continue
+              dt = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S")
+              # Only completed M5 candles are eligible for labels and features.
+              if dt + timedelta(minutes=5) > now_utc:
+                  continue
+              rows.append((dt, item["open"], item["high"], item["low"], item["close"]))
+          rows.sort(key=lambda x: x[0])
+          if len(rows) < 300:
+              raise SystemExit(f"Too few completed M5 candles for EMA200 warm-up: {len(rows)}")
+          Path("M5_live_future.csv").write_text("", encoding="utf-8")
+          with open("M5_live_future.csv", "w", newline="", encoding="utf-8") as f:
+              writer = csv.writer(f)
+              writer.writerow(["datetime", "open", "high", "low", "close"])
+              writer.writerows(rows)
+          print(f"XAU_LIVE_FETCH rows={len(rows)} first={rows[0][0]} last={rows[-1][0]}", flush=True)
+          PY
+
       - name: Run unit tests
         env:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
