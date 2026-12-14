@@ -31,6 +31,12 @@ jobs:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
         run: gradle testDebugUnitTest
 
+      - name: Print XAU replay report
+        if: always()
+        run: |
+          report="app/build/test-results/testDebugUnitTest/TEST-com.goldanalyzer.XauCsvSignalReplayTest.xml"
+          if [ -f "$report" ]; then cat "$report"; fi
+
       - name: Build debug APK
         env:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
