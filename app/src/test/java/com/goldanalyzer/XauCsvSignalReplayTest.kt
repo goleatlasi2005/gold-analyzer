@@ -67,6 +67,7 @@ class XauCsvSignalReplayTest {
             val rows = loadRows(config)
             val replay = replay(rows, config)
             reports += formatReport(config, rows, replay)
+            reports += rangeStrategyStats(config.name, replayPivotRange(rows, config))
             assertTrue("${config.name}: no invalid candles should reach replay", rows.all {
                 TimeframeAnalysisStore.isValidCandle(it.candle)
             })
@@ -310,6 +311,145 @@ class XauCsvSignalReplayTest {
         }
     }
 
+
+
+    private data class RangeTrade(
+        val entryDate: LocalDate,
+        val isBuy: Boolean,
+        val r: Double,
+        val exit: String,
+        val rangeWidthAtr: Double,
+        val supportTouches: Int,
+        val resistanceTouches: Int
+    )
+
+    /**
+     * Independent range-only strategy research.
+     * Pivot points are confirmed only after three candles to their right have closed.
+     * Support/resistance use past confirmed pivots only; no future candle is consulted.
+     */
+    private fun replayPivotRange(rows: List<Row>, config: Config): List<RangeTrade> {
+        val trades = mutableListOf<RangeTrade>()
+        val atrPeriod = 14
+        val pivotSide = 3
+        val lookback = 120
+        var i = maxOf(config.minimumCandles, 160)
+
+        while (i < rows.lastIndex) {
+            val historyStart = maxOf(0, i - 999)
+            val history = rows.subList(historyStart, i + 1)
+            val candles = history.map { it.candle }
+            val atr = TechnicalIndicators.atr(candles, atrPeriod).lastOrNull() ?: run { i++; continue }
+            if (atr <= 0.0 || !atr.isFinite()) { i++; continue }
+
+            // A pivot at p is usable at i only when its three right-side candles are closed.
+            val firstPivot = maxOf(historyStart + pivotSide, i - lookback + pivotSide)
+            val lastPivot = i - pivotSide
+            val pivotHighs = mutableListOf<Double>()
+            val pivotLows = mutableListOf<Double>()
+            for (p in firstPivot..lastPivot) {
+                val local = rows.subList(p - pivotSide, p + pivotSide + 1)
+                val bar = rows[p]
+                if (bar.high >= local.maxOf { it.high } &&
+                    local.count { it.high == bar.high } == 1) pivotHighs += bar.high
+                if (bar.low <= local.minOf { it.low } &&
+                    local.count { it.low == bar.low } == 1) pivotLows += bar.low
+            }
+            if (pivotHighs.size < 2 || pivotLows.size < 2) { i++; continue }
+
+            val resistance = pivotHighs.maxOrNull() ?: run { i++; continue }
+            val support = pivotLows.minOrNull() ?: run { i++; continue }
+            val width = resistance - support
+            val widthAtr = width / atr
+            if (width <= 0.0 || widthAtr !in 2.5..12.0) { i++; continue }
+
+            val tolerance = atr * 0.45
+            val resistanceTouches = pivotHighs.count { resistance - it <= tolerance }
+            val supportTouches = pivotLows.count { it - support <= tolerance }
+            if (resistanceTouches < 2 || supportTouches < 2) { i++; continue }
+
+            // Avoid calling a strong directional move a range: 20-bar EMA slope must be modest.
+            val closes = candles.map { it.close }
+            val ema20 = TechnicalIndicators.ema(closes, 20)
+            val nowEma = ema20.lastOrNull() ?: run { i++; continue }
+            val priorEma = ema20.getOrNull((ema20.size - 1 - 10).coerceAtLeast(0))
+                ?: run { i++; continue }
+            if (kotlin.math.abs(nowEma - priorEma) > atr * 0.9) { i++; continue }
+
+            val signalBar = rows[i]
+            val lowerZone = support + width * 0.25
+            val upperZone = resistance - width * 0.25
+            val buy = signalBar.low <= support + tolerance &&
+                signalBar.close > signalBar.open &&
+                signalBar.close <= lowerZone
+            val sell = signalBar.high >= resistance - tolerance &&
+                signalBar.close < signalBar.open &&
+                signalBar.close >= upperZone
+            if (!buy && !sell) { i++; continue }
+
+            val entryIndex = i + 1
+            val entryBar = rows[entryIndex]
+            val isBuy = buy
+            val entry = if (isBuy) entryBar.open + halfSpread else entryBar.open - halfSpread
+            val stop = if (isBuy) support - atr * 0.35 else resistance + atr * 0.35
+            val target = if (isBuy) resistance - tolerance else support + tolerance
+            val risk = if (isBuy) entry - stop else stop - entry
+            val reward = if (isBuy) target - entry else entry - target
+            if (risk <= 0.0 || reward <= 0.0 || !risk.isFinite() || !reward.isFinite()) {
+                i++; continue
+            }
+            // Require at least 1.2R potential to the opposite range boundary.
+            if (reward / risk < 1.2) { i++; continue }
+
+            var exitPrice: Double? = null
+            var exitIndex = entryIndex
+            var exitReason = "DATA_END"
+            for (j in entryIndex..rows.lastIndex) {
+                val bar = rows[j]
+                val executableHigh = if (isBuy) bar.high - halfSpread else bar.high + halfSpread
+                val executableLow = if (isBuy) bar.low - halfSpread else bar.low + halfSpread
+                val stopHit = if (isBuy) executableLow <= stop else executableHigh >= stop
+                val targetHit = if (isBuy) executableHigh >= target else executableLow <= target
+                if (stopHit) { exitPrice = stop; exitIndex = j; exitReason = "SL"; break }
+                if (targetHit) { exitPrice = target; exitIndex = j; exitReason = "RANGE_TARGET"; break }
+            }
+            if (exitPrice != null) {
+                val move = if (isBuy) exitPrice - entry else entry - exitPrice
+                trades += RangeTrade(
+                    entryDate = entryBar.date,
+                    isBuy = isBuy,
+                    r = move / risk,
+                    exit = exitReason,
+                    rangeWidthAtr = widthAtr,
+                    supportTouches = supportTouches,
+                    resistanceTouches = resistanceTouches
+                )
+            } else {
+                break
+            }
+            i = maxOf(entryIndex, exitIndex) + 1
+        }
+        return trades
+    }
+
+    private fun rangeStrategyStats(name: String, trades: List<RangeTrade>): String {
+        val cutoff = LocalDate.parse("2026-10-01")
+        val oos = trades.filter { !it.entryDate.isBefore(cutoff) }
+        fun stats(label: String, group: List<RangeTrade>): String {
+            val wins = group.filter { it.r > 0.0 }
+            val losses = group.filter { it.r < 0.0 }
+            val grossWin = wins.sumOf { it.r }
+            val grossLoss = -losses.sumOf { it.r }
+            val pf = if (grossLoss == 0.0) Double.POSITIVE_INFINITY else grossWin / grossLoss
+            val net = group.sumOf { it.r }
+            return "$label n=${group.size}, wins=${wins.size}, netR=$net, PF=$pf, winPct=${if (group.isEmpty()) 0.0 else wins.size * 100.0 / group.size}"
+        }
+        val monthly = oos.groupBy { it.entryDate.withDayOfMonth(1) }.toSortedMap()
+            .entries.joinToString(" | ") { (month, group) -> stats(month.toString(), group) }
+        return "XAU_PIVOT_RANGE $name " + stats("ALL", trades) + " | " +
+            stats("OOS", oos) + " | BUY " + stats("BUY", oos.filter { it.isBuy }) +
+            " | SELL " + stats("SELL", oos.filter { !it.isBuy }) + " | MONTHS " + monthly
+    }
 
     private fun regimeDirectionStats(name: String, trades: List<Trade>): String {
         val parts = mutableListOf<String>()
