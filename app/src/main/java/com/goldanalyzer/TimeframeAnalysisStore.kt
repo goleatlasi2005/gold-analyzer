@@ -84,7 +84,8 @@ object TimeframeAnalysisStore {
                 minimumCandles = config.minimumCandles,
                 longEmaPeriod = config.longEmaPeriod,
                 minimumBuyScore = config.minimumBuyScore,
-                minimumSellScore = config.minimumSellScore
+                minimumSellScore = config.minimumSellScore,
+                minimumAdx = config.minimumAdx
             )
 
             val result = TimeframeAnalysis(
@@ -139,7 +140,8 @@ object TimeframeAnalysisStore {
                 minimumCandles = config.minimumCandles,
                 longEmaPeriod = config.longEmaPeriod,
                 minimumBuyScore = config.minimumBuyScore,
-                minimumSellScore = config.minimumSellScore
+                minimumSellScore = config.minimumSellScore,
+                minimumAdx = config.minimumAdx
             )
 
             val result = TimeframeAnalysis(
@@ -242,7 +244,8 @@ object TimeframeAnalysisStore {
         val minimumCandles: Int,
         val longEmaPeriod: Int,
         val minimumBuyScore: Int? = 40,
-        val minimumSellScore: Int? = 40
+        val minimumSellScore: Int? = 40,
+        val minimumAdx: Double? = null
     )
 
     private fun timeframeConfig(
@@ -315,7 +318,8 @@ object TimeframeAnalysisStore {
         )
         return baseConfig.copy(
             minimumBuyScore = thresholds.minimumBuyScore,
-            minimumSellScore = thresholds.minimumSellScore
+            minimumSellScore = thresholds.minimumSellScore,
+            minimumAdx = thresholds.minimumAdx
         )
     }
 }
