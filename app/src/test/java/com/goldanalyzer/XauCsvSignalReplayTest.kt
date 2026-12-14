@@ -35,7 +35,9 @@ class XauCsvSignalReplayTest {
         val isBuy: Boolean,
         val signalScore: Int,
         val adx: Double?,
-        val entryHourTehran: Int
+        val entryHourTehran: Int,
+        val regimeAtSignal: String,
+        val rangePosition: Double
     )
 
     private data class ReplayResult(
@@ -193,6 +195,29 @@ class XauCsvSignalReplayTest {
             val entryIndex = i + 1
             val entryBar = rows[entryIndex]
             val isBuy = signal.type == SignalType.BUY
+            val closesForRegime = history.map { it.close }
+            val ema20Now = TechnicalIndicators.ema(closesForRegime, 20).last()
+            val ema50Now = TechnicalIndicators.ema(closesForRegime, 50).last()
+            val emaLongNow = TechnicalIndicators.ema(closesForRegime, config.longEmaPeriod).last()
+            val atrNow = signal.atr
+            val regime = when {
+                signal.adx != null && signal.adx >= 20.0 &&
+                    ema20Now != null && ema50Now != null && emaLongNow != null &&
+                    ema20Now > ema50Now && ema50Now > emaLongNow -> "UP_TREND"
+                signal.adx != null && signal.adx >= 20.0 &&
+                    ema20Now != null && ema50Now != null && emaLongNow != null &&
+                    ema20Now < ema50Now && ema50Now < emaLongNow -> "DOWN_TREND"
+                signal.adx != null && signal.adx < 20.0 &&
+                    ema20Now != null && ema50Now != null && atrNow > 0.0 &&
+                    kotlin.math.abs(ema20Now - ema50Now) <= atrNow * 0.5 -> "RANGE"
+                else -> "MIXED"
+            }
+            val srWindow = history.takeLast(40)
+            val srLow = srWindow.minOf { it.low }
+            val srHigh = srWindow.maxOf { it.high }
+            val rangePosition = if (srHigh > srLow) {
+                ((signalBar.close - srLow) / (srHigh - srLow)).coerceIn(0.0, 1.0)
+            } else 0.5
             // Keep production SL/TP levels anchored to the signal candle close.
             // Do not recalculate them from the fill price: Bid/Ask must be a real cost.
             val entry = if (isBuy) entryBar.open + halfSpread else entryBar.open - halfSpread
@@ -239,7 +264,9 @@ class XauCsvSignalReplayTest {
                     isBuy = isBuy,
                     signalScore = signal.score,
                     adx = signal.adx,
-                    entryHourTehran = tehranHour
+                    entryHourTehran = tehranHour,
+                    regimeAtSignal = regime,
+                    rangePosition = rangePosition
                 )
             )
             i = maxOf(entryIndex, exitIndex) + 1
@@ -260,6 +287,8 @@ class XauCsvSignalReplayTest {
             appendLine(tradeStats("ALL_CLOSED", replay.closed))
             appendLine(tradeStats("TRAIN_CLOSED", train))
             appendLine(tradeStats("OOS_CLOSED", test))
+            appendLine(regimeDirectionStats(config.name, test))
+            appendLine(rangeLocationStats(config.name, test))
             if (config.name == "M5") {
                 appendLine(tradeStats("OOS_BUY_ONLY", test.filter { it.isBuy }))
                 appendLine(tradeStats("OOS_SELL_ONLY", test.filter { !it.isBuy }))
@@ -278,6 +307,33 @@ class XauCsvSignalReplayTest {
             test.groupBy { it.entryDate.withDayOfMonth(1) }.toSortedMap().forEach { (month, monthly) ->
                 appendLine("XAU_MONTH ${config.name} ${month}: ${tradeStats("OOS_MONTH_CLOSED", monthly)}")
             }
+        }
+    }
+
+
+    private fun regimeDirectionStats(name: String, trades: List<Trade>): String {
+        val parts = mutableListOf<String>()
+        for (regime in listOf("UP_TREND", "DOWN_TREND", "RANGE", "MIXED")) {
+            val group = trades.filter { it.regimeAtSignal == regime }
+            parts += "$regime ALL " + compactStats(group)
+            parts += "$regime BUY " + compactStats(group.filter { it.isBuy })
+            parts += "$regime SELL " + compactStats(group.filter { !it.isBuy })
+        }
+        return "XAU_REGIME_DIRECTION $name " + parts.joinToString(" | ")
+    }
+
+    private fun rangeLocationStats(name: String, trades: List<Trade>): String {
+        val rangeTrades = trades.filter { it.regimeAtSignal == "RANGE" }
+        val parts = listOf(
+            "LOWER_THIRD_BUY" to rangeTrades.filter { it.isBuy && it.rangePosition <= 0.3333 },
+            "LOWER_THIRD_SELL" to rangeTrades.filter { !it.isBuy && it.rangePosition <= 0.3333 },
+            "MIDDLE_BUY" to rangeTrades.filter { it.isBuy && it.rangePosition > 0.3333 && it.rangePosition < 0.6667 },
+            "MIDDLE_SELL" to rangeTrades.filter { !it.isBuy && it.rangePosition > 0.3333 && it.rangePosition < 0.6667 },
+            "UPPER_THIRD_BUY" to rangeTrades.filter { it.isBuy && it.rangePosition >= 0.6667 },
+            "UPPER_THIRD_SELL" to rangeTrades.filter { !it.isBuy && it.rangePosition >= 0.6667 }
+        )
+        return "XAU_RANGE_LOCATION $name " + parts.joinToString(" | ") {
+            it.first + " " + compactStats(it.second)
         }
     }
 
