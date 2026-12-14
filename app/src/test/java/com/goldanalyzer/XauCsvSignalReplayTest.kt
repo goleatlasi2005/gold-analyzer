@@ -339,8 +339,8 @@ class XauCsvSignalReplayTest {
             val historyStart = maxOf(0, i - 999)
             val history = rows.subList(historyStart, i + 1)
             val candles = history.map { it.candle }
-            val atr = TechnicalIndicators.atr(candles, atrPeriod).lastOrNull() ?: run { i++; continue }
-            if (atr <= 0.0 || !atr.isFinite()) { i++; continue }
+            val atr = TechnicalIndicators.atr(candles, atrPeriod).lastOrNull()
+            if (atr == null || atr <= 0.0 || !atr.isFinite()) { i++; continue }
 
             // A pivot at p is usable at i only when its three right-side candles are closed.
             val firstPivot = maxOf(historyStart + pivotSide, i - lookback + pivotSide)
@@ -357,8 +357,9 @@ class XauCsvSignalReplayTest {
             }
             if (pivotHighs.size < 2 || pivotLows.size < 2) { i++; continue }
 
-            val resistance = pivotHighs.maxOrNull() ?: run { i++; continue }
-            val support = pivotLows.minOrNull() ?: run { i++; continue }
+            val resistance = pivotHighs.maxOrNull()
+            val support = pivotLows.minOrNull()
+            if (resistance == null || support == null) { i++; continue }
             val width = resistance - support
             val widthAtr = width / atr
             if (width <= 0.0 || widthAtr !in 2.5..12.0) { i++; continue }
@@ -371,9 +372,9 @@ class XauCsvSignalReplayTest {
             // Avoid calling a strong directional move a range: 20-bar EMA slope must be modest.
             val closes = candles.map { it.close }
             val ema20 = TechnicalIndicators.ema(closes, 20)
-            val nowEma = ema20.lastOrNull() ?: run { i++; continue }
+            val nowEma = ema20.lastOrNull()
             val priorEma = ema20.getOrNull((ema20.size - 1 - 10).coerceAtLeast(0))
-                ?: run { i++; continue }
+            if (nowEma == null || priorEma == null) { i++; continue }
             if (kotlin.math.abs(nowEma - priorEma) > atr * 0.9) { i++; continue }
 
             val signalBar = rows[i]
