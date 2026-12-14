@@ -24,7 +24,7 @@ class XauCsvSignalReplayTest {
         val close: Double
     )
 
-    private data class Trade(val entryDate: LocalDate, val r: Double, val exit: String)
+    private data class Trade(val entryDate: LocalDate, val r: Double, val exit: String, val riskDistance: Double, val isBuy: Boolean)
 
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     private val dailyZone = ZoneId.of("Australia/Sydney")
@@ -166,7 +166,7 @@ class XauCsvSignalReplayTest {
 
             val finalExit = exitPrice ?: rows.last().close
             val signedMove = if (isBuy) finalExit - entry else entry - finalExit
-            trades.add(Trade(rows[entryIndex].date, signedMove / riskDistance, exitReason))
+            trades.add(Trade(rows[entryIndex].date, signedMove / riskDistance, exitReason, riskDistance, isBuy))
             i = maxOf(entryIndex, exitIndex) + 1
         }
         return trades
@@ -181,6 +181,12 @@ class XauCsvSignalReplayTest {
             appendLine(tradeStats("ALL", trades))
             appendLine(tradeStats("TRAIN", train))
             appendLine(tradeStats("OOS", test))
+            for (cost in listOf(0.0, 0.5, 1.0, 1.5, 2.0)) {
+                appendLine(costStats("OOS_COST_$cost", test, cost))
+            }
+            test.groupBy { it.entryDate.withDayOfMonth(1) }.toSortedMap().forEach { (month, monthly) ->
+                appendLine("XAU_MONTH ${config.name} ${month}: ${tradeStats("OOS_MONTH", monthly)}")
+            }
         }
     }
 
@@ -192,6 +198,18 @@ class XauCsvSignalReplayTest {
         val net = trades.sumOf { it.r }
         val pf = if (grossLoss > 0.0) grossProfit / grossLoss else Double.POSITIVE_INFINITY
         return "XAU_REPLAY_$label trades=${trades.size}, wins=${wins.size}, losses=${losses.size}, winRate=${if (trades.isEmpty()) 0.0 else wins.size * 100.0 / trades.size}, netR=$net, PF=$pf, SL=${trades.count { it.exit == "SL" }}, TP3=${trades.count { it.exit == "TP3" }}, DATA_END=${trades.count { it.exit == "DATA_END" }}"
+    }
+
+    // costUsd is an illustrative all-in round-trip cost per ounce, not a quoted broker spread.
+    private fun costStats(label: String, trades: List<Trade>, costUsd: Double): String {
+        val adjusted = trades.map { it.r - costUsd / it.riskDistance }
+        val wins = adjusted.filter { it > 0.0 }
+        val losses = adjusted.filter { it < 0.0 }
+        val grossProfit = wins.sum()
+        val grossLoss = -losses.sum()
+        val net = adjusted.sum()
+        val pf = if (grossLoss > 0.0) grossProfit / grossLoss else Double.POSITIVE_INFINITY
+        return "${label} costUsdPerOz=$costUsd trades=${trades.size}, winRate=${if (adjusted.isEmpty()) 0.0 else wins.size * 100.0 / adjusted.size}, netR=$net, PF=$pf, negativeTrades=${losses.size}"
     }
 
     private fun printTradeStats(label: String, trades: List<Trade>) {
