@@ -107,9 +107,12 @@ object CombinedSignalEngine {
                 SignalType.HOLD -> "صبر"
             }
 
-            val contribution = (
-                item.signal.score * item.weightPercent / 100.0
-                )
+            val eligibleScore = when {
+                item.signal.score > 0 && !item.signal.buyEnabled -> 0
+                item.signal.score < 0 && !item.signal.sellEnabled -> 0
+                else -> item.signal.score
+            }
+            val contribution = eligibleScore * item.weightPercent / 100.0
 
             reasons.add(
                 "${item.timeframeLabel}: $direction، " +
