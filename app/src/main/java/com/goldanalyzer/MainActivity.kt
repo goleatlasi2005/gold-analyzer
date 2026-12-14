@@ -742,7 +742,7 @@ LaunchedEffect(selectedMarket, selectedTimeframe, appInForeground) {
     if (selectedMarket == "انس جهانی طلا" && appInForeground) {
         while (true) {
             val refreshWasRun = XauMarketSession.runRefreshCycle(
-                isOpen = XauMarketSchedule::isOpen,
+                isOpen = { XauMarketSchedule.isOpen() },
                 waitUntilOpen = {
                     // تا بازگشایی بازار صبر کن؛ سپس چرخه بعدی دریافت و تحلیل را اجرا می‌کند.
                     delay(XauMarketSchedule.millisUntilNextOpen())
