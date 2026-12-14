@@ -49,8 +49,7 @@ class XauCsvSignalReplayTest {
                 TimeframeAnalysisStore.isValidCandle(it.candle)
             })
         }
-        // Temporary diagnostic failure makes the full report visible in GitHub Actions logs.
-        throw AssertionError("KOTLIN_REPLAY_REPORT\\n" + reports.joinToString("\\n"))
+        reports.forEach { println(it) }
     }
 
     private data class Config(
@@ -111,7 +110,7 @@ class XauCsvSignalReplayTest {
         var i = warmup - 1
 
         while (i < rows.lastIndex) {
-            val historyStart = maxOf(0, i - 499)
+            val historyStart = maxOf(0, i - 1999)
             val history = rows.subList(historyStart, i + 1).map { it.candle }
             val signalBar = rows[i]
             val signal = SignalEngine.analyze(
