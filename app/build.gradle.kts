@@ -61,3 +61,11 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
 }
+
+
+// Temporary visibility for the CSV replay diagnostics in CI.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    testLogging {
+        showStandardStreams = true
+    }
+}
