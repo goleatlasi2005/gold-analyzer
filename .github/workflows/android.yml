@@ -26,6 +26,11 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Run unit tests
+        env:
+          TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
+        run: gradle testDebugUnitTest
+
       - name: Build debug APK
         env:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
