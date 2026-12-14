@@ -308,15 +308,20 @@ class XauCandleRepository(
             throw IOException("بازار انس هنگام انتظار برای نوبت درخواست تعطیل شد؛ درخواست Twelve Data ارسال نشد.")
         }
         try {
-            httpClient.newCall(request).execute().use { response ->
-                currentCoroutineContext().ensureActive()
-                if (!response.isSuccessful) {
-                    error("خطای دریافت کندل انس از Twelve Data: ${response.code}")
+            return@withContext XauMarketSession.runIfOpen(
+                isOpen = XauMarketSchedule::isOpen,
+                closedMessage = "بازار انس هنگام آماده‌سازی درخواست تعطیل شد؛ درخواست Twelve Data ارسال نشد."
+            ) {
+                httpClient.newCall(request).execute().use { response ->
+                    currentCoroutineContext().ensureActive()
+                    if (!response.isSuccessful) {
+                        error("خطای دریافت کندل انس از Twelve Data: ${response.code}")
+                    }
+                    val body = response.body?.string()
+                        ?: error("پاسخی برای کندل‌های انس دریافت نشد")
+                    currentCoroutineContext().ensureActive()
+                    parseCandles(body, intervalMinutes)
                 }
-                val body = response.body?.string()
-                    ?: error("پاسخی برای کندل‌های انس دریافت نشد")
-                currentCoroutineContext().ensureActive()
-                return@withContext parseCandles(body, intervalMinutes)
             }
         } catch (e: CancellationException) {
             throw e
