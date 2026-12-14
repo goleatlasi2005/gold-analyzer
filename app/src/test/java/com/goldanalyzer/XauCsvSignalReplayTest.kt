@@ -84,8 +84,11 @@ class XauCsvSignalReplayTest {
 
     private fun loadRows(config: Config): List<Row> {
         if (config.intervalMinutes == null) return loadDailySeedRows()
-        val file = File("../${config.name}_filtered_6m.csv")
-        require(file.isFile) { "CSV not found from app module working directory: ${file.absolutePath}" }
+        return loadRowsFromCsv(File("../${config.name}_filtered_6m.csv"), config)
+    }
+
+    private fun loadRowsFromCsv(file: File, config: Config): List<Row> {
+        require(file.isFile) { "CSV not found: ${file.absolutePath}" }
         val lines = file.readLines()
         require(lines.isNotEmpty()) { "Empty CSV: ${file.name}" }
         val expectedHeader = "datetime,open,high,low,close"
@@ -93,40 +96,25 @@ class XauCsvSignalReplayTest {
             "Unexpected CSV header in ${file.name}: ${lines.first()}"
         }
 
-        val intervalMillis = (config.intervalMinutes?.toLong() ?: 1440L) * 60_000L
+        val intervalMillis = config.intervalMinutes!!.toLong() * 60_000L
         return lines.drop(1).filter { it.isNotBlank() }.map { line ->
             val cells = line.split(',')
             require(cells.size >= 5) { "Malformed CSV row in ${file.name}: $line" }
-            val stamp = cells[0]
+            val localDateTime = LocalDateTime.parse(cells[0], formatter)
             val open = cells[1].toDouble()
             val high = cells[2].toDouble()
             val low = cells[3].toDouble()
             val close = cells[4].toDouble()
-
-            val openMillis: Long
-            val closeMillis: Long
-            val date: LocalDate
-            if (config.intervalMinutes == null) {
-                val localDate = LocalDate.parse(stamp.substring(0, 10))
-                openMillis = localDate.atStartOfDay(dailyZone).toInstant().toEpochMilli()
-                closeMillis = localDate.plusDays(1).atStartOfDay(dailyZone).toInstant().toEpochMilli()
-                date = localDate
-            } else {
-                val localDateTime = LocalDateTime.parse(stamp, formatter)
-                openMillis = localDateTime.toInstant(ZoneOffset.UTC).toEpochMilli()
-                closeMillis = openMillis + intervalMillis
-                date = localDateTime.toLocalDate()
-            }
-
+            val openMillis = localDateTime.toInstant(ZoneOffset.UTC).toEpochMilli()
             Row(
-                candle = Candle(openMillis, open, high, low, close, 0.0, closeMillis),
-                date = date,
+                candle = Candle(openMillis, open, high, low, close, 0.0, openMillis + intervalMillis),
+                date = localDateTime.toLocalDate(),
                 open = open,
                 high = high,
                 low = low,
                 close = close
             )
-        }
+        }.sortedBy { it.candle.openTime }
     }
 
     /** Load the full 250-candle D1 archive bundled with the app, not the shorter 148-row CSV. */
@@ -447,6 +435,75 @@ class XauCsvSignalReplayTest {
                         report(label, group)
                     })
             }
+        }
+    }
+
+    /**
+     * Frozen-threshold validation on newly fetched M5 candles after the old
+     * dataset's last date (2026-12-11). Historical candles are retained only
+     * for EMA/pivot warm-up; only post-cutoff snapshots are scored.
+     */
+    @Test
+    fun liveFutureM5BoundaryHoldout() {
+        val file = File("../M5_live_future.csv")
+        if (!file.isFile) {
+            println("XAU_LIVE_HOLDOUT_SKIPPED: manual workflow_dispatch fetch was not run")
+            return
+        }
+        val config = Config("M5", 5, 200, 200)
+        val rows = loadRowsFromCsv(file, config)
+        require(rows.size >= 300) { "Insufficient fresh M5 history for EMA200: ${rows.size}" }
+        require(rows.zipWithNext().all { it.first.candle.openTime < it.second.candle.openTime }) {
+            "Fresh M5 candles are not strictly chronological"
+        }
+        require(rows.all { TimeframeAnalysisStore.isValidCandle(it.candle) }) {
+            "Fresh M5 file contains invalid OHLC candles"
+        }
+        val oldDataEnd = LocalDate.parse("2026-12-11")
+        require(rows.last().date.isAfter(oldDataEnd)) {
+            "No new M5 candles after frozen historical cutoff $oldDataEnd; latest=${rows.last().date}"
+        }
+
+        // Every outcome window is 20 bars and snapshots are 20 bars apart.
+        val samples = collectBoundarySamples(rows, config, stepBars = 20)
+            .filter { it.date.isAfter(oldDataEnd) && it.outcome != "CENSORED" }
+        fun report(label: String, group: List<BoundarySample>): String {
+            val n = group.size
+            val confirmed = group.count { it.outcome.startsWith("CONFIRMED_") }
+            val failed = group.count { it.outcome.startsWith("FAILED_") }
+            val noBreak = group.count { it.outcome == "NO_BREAK_20" }
+            val unresolved = group.count { it.outcome.startsWith("UNRESOLVED_") }
+            val decisive = confirmed + failed + noBreak
+            val p = if (decisive == 0) 0.0 else confirmed.toDouble() / decisive
+            val z = 1.96
+            val d = decisive.coerceAtLeast(1).toDouble()
+            val denom = 1.0 + z * z / d
+            val center = (p + z * z / (2.0 * d)) / denom
+            val margin = z * kotlin.math.sqrt((p * (1.0 - p) / d +
+                z * z / (4.0 * d * d)) / (denom * denom))
+            return "$label n=$n decisive=$decisive confirmed=$confirmed rateAll=${if (n == 0) 0.0 else confirmed * 100.0 / n} " +
+                "decisiveRate=${p * 100.0} Wilson95=[${(center-margin)*100.0},${(center+margin)*100.0}] " +
+                "failed=$failed noBreak=$noBreak unresolved=$unresolved"
+        }
+
+        val rules = listOf(
+            "ALL" to samples,
+            "NARROW_width_lt4" to samples.filter { it.widthAtr < 4.0 },
+            "NEAR_boundary_lt0.5" to samples.filter { it.nearestBoundaryAtr < 0.5 },
+            "FIXED_combo_width_lt4_and_near_lt0.5" to samples.filter {
+                it.widthAtr < 4.0 && it.nearestBoundaryAtr < 0.5
+            },
+            "CONTROL_width_ge4_or_far" to samples.filter {
+                it.widthAtr >= 4.0 || it.nearestBoundaryAtr >= 0.5
+            }
+        )
+        println(
+            "XAU_LIVE_HOLDOUT M5 first=${samples.minOfOrNull { it.date }} " +
+                "last=${samples.maxOfOrNull { it.date }} totalSamples=${samples.size} " +
+                rules.joinToString(" | ") { report(it.first, it.second) }
+        )
+        if (samples.size < 8) {
+            println("XAU_LIVE_HOLDOUT_INTERPRETATION INSUFFICIENT_SAMPLE: fewer than 8 non-overlapping post-cutoff observations")
         }
     }
 
