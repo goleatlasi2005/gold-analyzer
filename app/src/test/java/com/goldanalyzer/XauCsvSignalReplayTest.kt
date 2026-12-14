@@ -63,7 +63,7 @@ class XauCsvSignalReplayTest {
         val lines = file.readLines()
         require(lines.isNotEmpty()) { "Empty CSV: ${file.name}" }
         val expectedHeader = "datetime,open,high,low,close"
-        require(lines.first().startsWith(expectedHeader)) { "Unexpected CSV header in ${file.name}: ${lines.first()}" }
+        require(lines.first().removePrefix("\uFEFF").trim().startsWith(expectedHeader)) { "Unexpected CSV header in ${file.name}: ${lines.first()}" }
 
         val intervalMillis = (config.intervalMinutes?.toLong() ?: 1440L) * 60_000L
         return lines.drop(1).filter { it.isNotBlank() }.map { line ->
