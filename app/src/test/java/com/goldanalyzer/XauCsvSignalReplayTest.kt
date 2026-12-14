@@ -32,7 +32,10 @@ class XauCsvSignalReplayTest {
         val r: Double,
         val exit: String,
         val riskDistance: Double,
-        val isBuy: Boolean
+        val isBuy: Boolean,
+        val signalScore: Int,
+        val adx: Double?,
+        val entryHourTehran: Int
     )
 
     private data class ReplayResult(
@@ -225,7 +228,20 @@ class XauCsvSignalReplayTest {
             }
 
             val signedMove = if (isBuy) exitPrice - entry else entry - exitPrice
-            closed.add(Trade(entryBar.date, signedMove / riskDistance, exitReason, riskDistance, isBuy))
+            val tehranHour = java.time.Instant.ofEpochMilli(entryBar.candle.openTime)
+                .atZone(ZoneId.of("Asia/Tehran")).hour
+            closed.add(
+                Trade(
+                    entryDate = entryBar.date,
+                    r = signedMove / riskDistance,
+                    exit = exitReason,
+                    riskDistance = riskDistance,
+                    isBuy = isBuy,
+                    signalScore = signal.score,
+                    adx = signal.adx,
+                    entryHourTehran = tehranHour
+                )
+            )
             i = maxOf(entryIndex, exitIndex) + 1
         }
         return ReplayResult(closed, openAtDataEnd, skippedInvalidEntry)
@@ -248,6 +264,13 @@ class XauCsvSignalReplayTest {
                 appendLine(tradeStats("OOS_BUY_ONLY", test.filter { it.isBuy }))
                 appendLine(tradeStats("OOS_SELL_ONLY", test.filter { !it.isBuy }))
                 appendLine(m5Diagnostics(test))
+                appendLine(m5ScoreBuckets(test))
+                appendLine(m5AdxBuckets(test))
+                appendLine(m5TehranHourBuckets(test))
+                test.groupBy { it.entryDate.withDayOfMonth(1) }.toSortedMap().forEach { (month, monthly) ->
+                    appendLine("XAU_M5_MONTH_DIRECTION " + month + " BUY: " + tradeStats("BUY", monthly.filter { it.isBuy }))
+                    appendLine("XAU_M5_MONTH_DIRECTION " + month + " SELL: " + tradeStats("SELL", monthly.filter { !it.isBuy }))
+                }
             }
             for (slippage in listOf(0.0, 0.02, 0.05)) {
                 appendLine(costStats("OOS_SLIPPAGE_PER_SIDE_$slippage", test, slippage))
@@ -280,6 +303,58 @@ class XauCsvSignalReplayTest {
         return "XAU_M5_DIAGNOSTICS maxDrawdownR=$maxDrawdown, " +
             "maxConsecutiveLosses=$maxLosingStreak, averageRPerTrade=$avgR, " +
             "activeEntryDays=$activeDays, tradesPerActiveDay=${if (activeDays == 0) 0.0 else trades.size.toDouble() / activeDays}"
+    }
+
+    private fun m5ScoreBuckets(trades: List<Trade>): String {
+        val parts = mutableListOf<String>()
+        for (buy in listOf(true, false)) {
+            val side = if (buy) "BUY" else "SELL"
+            val selected = trades.filter { it.isBuy == buy }
+            val ranges = if (buy) listOf(40..49, 50..59, 60..100) else listOf(-49..-40, -59..-50, -100..-60)
+            for (range in ranges) {
+                val bucket = selected.filter { it.signalScore in range }
+                parts += side + " score=" + range + " " + compactStats(bucket)
+            }
+        }
+        return "XAU_M5_SCORE_BUCKETS " + parts.joinToString(" | ")
+    }
+
+    private fun m5AdxBuckets(trades: List<Trade>): String {
+        val parts = mutableListOf<String>()
+        val ranges = listOf(
+            "lt15" to { v: Double -> v < 15.0 },
+            "15to20" to { v: Double -> v >= 15.0 && v < 20.0 },
+            "20to25" to { v: Double -> v >= 20.0 && v < 25.0 },
+            "25to35" to { v: Double -> v >= 25.0 && v < 35.0 },
+            "ge35" to { v: Double -> v >= 35.0 }
+        )
+        for ((label, accepts) in ranges) {
+            val bucket = trades.filter { it.adx?.let(accepts) == true }
+            parts += label + " " + compactStats(bucket)
+        }
+        parts += "adxNull " + compactStats(trades.filter { it.adx == null })
+        return "XAU_M5_ADX_BUCKETS " + parts.joinToString(" | ")
+    }
+
+    private fun m5TehranHourBuckets(trades: List<Trade>): String {
+        val parts = trades.groupBy { it.entryHourTehran / 4 * 4 }
+            .toSortedMap()
+            .map { (start, bucket) ->
+                val end = (start + 3).coerceAtMost(23)
+                start.toString() + "-" + end + " " + compactStats(bucket)
+            }
+        return "XAU_M5_TEHRAN_HOURS " + parts.joinToString(" | ")
+    }
+
+    private fun compactStats(trades: List<Trade>): String {
+        val wins = trades.filter { it.r > 0.0 }
+        val losses = trades.filter { it.r < 0.0 }
+        val grossProfit = wins.sumOf { it.r }
+        val grossLoss = -losses.sumOf { it.r }
+        val net = trades.sumOf { it.r }
+        val pf = if (grossLoss > 0.0) grossProfit / grossLoss else Double.POSITIVE_INFINITY
+        val winPct = if (trades.isEmpty()) 0.0 else wins.size * 100.0 / trades.size
+        return "n=" + trades.size + ", netR=" + net + ", PF=" + pf + ", winPct=" + winPct
     }
 
     private fun tradeStats(label: String, trades: List<Trade>): String {
