@@ -1,0 +1,36 @@
+name: XAU Kotlin Replay Validation
+
+on:
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  inspect-seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/xau-persistent-history
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Inspect committed XAU seed
+        run: |
+          python - <<'PY'
+          import gzip, hashlib, pathlib
+          p = pathlib.Path("app/src/main/assets/xau_history_seed.csv.gz")
+          raw = gzip.decompress(p.read_bytes())
+          print("DECOMPRESSED_SHA256", hashlib.sha256(raw).hexdigest())
+          print("DECOMPRESSED_BYTES", len(raw))
+          lines = raw.decode("utf-8-sig").splitlines()
+          print("HEADER", lines[0] if lines else "<empty>")
+          print("FIRST_ROWS", lines[1:4])
+          print("LINE_COUNT", len(lines))
+          PY
+      - name: Compile and run Android unit tests
+        env:
+          TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
+        run: |
+          gradle testDebugUnitTest
