@@ -609,7 +609,7 @@ class XauCsvSignalReplayTest {
             .entries.joinToString(" | ") { (month, group) -> stats(month.toString(), group) }
         val touchInfo = oos.joinToString { "S${it.supportTouches}/R${it.resistanceTouches}" }
         val boundaryOutcomeStats = oos.groupBy { it.boundaryOutcome }.toSortedMap().entries.joinToString(" | ") { (label, group) ->
-            bucket(label, group) + ", medianBarsToEvent=" + group.map { it.barsToBoundaryEvent }.sorted().let { values ->
+            stats(label, group) + ", medianBarsToEvent=" + group.map { it.barsToBoundaryEvent }.sorted().let { values ->
                 if (values.isEmpty()) 0 else values[values.size / 2]
             }
         }
