@@ -10,8 +10,9 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
- * Replays the production SignalEngine against the exact CSV datasets committed
- * at the repository root. This is a research replay, not a broker execution model.
+ * Research replay of production SignalEngine using uploaded CSV candles.
+ * Candles are treated as mid prices; executable Bid/Ask is approximated using
+ * the observed 0.15 USD/oz spread. This is not a full broker execution model.
  */
 class XauCsvSignalReplayTest {
 
@@ -24,10 +25,23 @@ class XauCsvSignalReplayTest {
         val close: Double
     )
 
-    private data class Trade(val entryDate: LocalDate, val r: Double, val exit: String, val riskDistance: Double, val isBuy: Boolean)
+    private data class Trade(
+        val entryDate: LocalDate,
+        val r: Double,
+        val exit: String,
+        val riskDistance: Double,
+        val isBuy: Boolean
+    )
+
+    private data class ReplayResult(
+        val closed: List<Trade>,
+        val openAtDataEnd: Int
+    )
 
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     private val dailyZone = ZoneId.of("Australia/Sydney")
+    private val spreadUsdPerOz = 0.15
+    private val halfSpread = spreadUsdPerOz / 2.0
 
     @Test
     fun replayAllUploadedXauTimeframesWithProductionSignalEngine() {
@@ -43,8 +57,8 @@ class XauCsvSignalReplayTest {
         val reports = mutableListOf<String>()
         for (config in configs) {
             val rows = loadRows(config)
-            val trades = replay(rows, config)
-            reports += formatReport(config, rows, trades)
+            val replay = replay(rows, config)
+            reports += formatReport(config, rows, replay)
             assertTrue("${config.name}: no invalid candles should reach replay", rows.all {
                 TimeframeAnalysisStore.isValidCandle(it.candle)
             })
@@ -65,7 +79,9 @@ class XauCsvSignalReplayTest {
         val lines = file.readLines()
         require(lines.isNotEmpty()) { "Empty CSV: ${file.name}" }
         val expectedHeader = "datetime,open,high,low,close"
-        require(lines.first().removePrefix("\uFEFF").trim().startsWith(expectedHeader)) { "Unexpected CSV header in ${file.name}: ${lines.first()}" }
+        require(lines.first().removePrefix("\uFEFF").trim().startsWith(expectedHeader)) {
+            "Unexpected CSV header in ${file.name}: ${lines.first()}"
+        }
 
         val intervalMillis = (config.intervalMinutes?.toLong() ?: 1440L) * 60_000L
         return lines.drop(1).filter { it.isNotBlank() }.map { line ->
@@ -103,9 +119,15 @@ class XauCsvSignalReplayTest {
         }
     }
 
-    private fun replay(rows: List<Row>, config: Config): List<Trade> {
+    /**
+     * Entry is next candle open. Longs enter at Ask and exit at Bid;
+     * shorts enter at Bid and exit at Ask. SL/TP triggers use executable-side
+     * candle extremes. DATA_END positions are kept open and excluded from P/L.
+     */
+    private fun replay(rows: List<Row>, config: Config): ReplayResult {
         val policy = XauSignalPolicy.forInterval(config.intervalMinutes, true)
-        val trades = mutableListOf<Trade>()
+        val closed = mutableListOf<Trade>()
+        var openAtDataEnd = 0
         val warmup = maxOf(config.minimumCandles, config.longEmaPeriod)
         var i = warmup - 1
 
@@ -129,14 +151,15 @@ class XauCsvSignalReplayTest {
             }
 
             val entryIndex = i + 1
-            val entry = rows[entryIndex].open
+            val entryBar = rows[entryIndex]
+            val isBuy = signal.type == SignalType.BUY
+            val entry = if (isBuy) entryBar.open + halfSpread else entryBar.open - halfSpread
             val riskDistance = signal.atr * 1.5
             if (!riskDistance.isFinite() || riskDistance <= 0.0) {
                 i++
                 continue
             }
 
-            val isBuy = signal.type == SignalType.BUY
             val stop = if (isBuy) entry - riskDistance else entry + riskDistance
             val target = if (isBuy) entry + riskDistance * 3.0 else entry - riskDistance * 3.0
 
@@ -146,10 +169,13 @@ class XauCsvSignalReplayTest {
 
             for (j in entryIndex..rows.lastIndex) {
                 val bar = rows[j]
-                val stopHit = if (isBuy) bar.low <= stop else bar.high >= stop
-                val targetHit = if (isBuy) bar.high >= target else bar.low <= target
+                // Convert mid candle extremes to executable Bid (long) / Ask (short).
+                val executableHigh = if (isBuy) bar.high - halfSpread else bar.high + halfSpread
+                val executableLow = if (isBuy) bar.low - halfSpread else bar.low + halfSpread
+                val stopHit = if (isBuy) executableLow <= stop else executableHigh >= stop
+                val targetHit = if (isBuy) executableHigh >= target else executableLow <= target
 
-                // Conservative same-candle rule: assume stop is hit first.
+                // Conservative same-candle rule: stop wins if both levels are touched.
                 if (stopHit) {
                     exitPrice = stop
                     exitIndex = j
@@ -164,28 +190,36 @@ class XauCsvSignalReplayTest {
                 }
             }
 
-            val finalExit = exitPrice ?: rows.last().close
-            val signedMove = if (isBuy) finalExit - entry else entry - finalExit
-            trades.add(Trade(rows[entryIndex].date, signedMove / riskDistance, exitReason, riskDistance, isBuy))
+            if (exitPrice == null) {
+                openAtDataEnd++
+                break
+            }
+
+            val signedMove = if (isBuy) exitPrice - entry else entry - exitPrice
+            closed.add(Trade(entryBar.date, signedMove / riskDistance, exitReason, riskDistance, isBuy))
             i = maxOf(entryIndex, exitIndex) + 1
         }
-        return trades
+        return ReplayResult(closed, openAtDataEnd)
     }
 
-    private fun formatReport(config: Config, rows: List<Row>, trades: List<Trade>): String {
+    private fun formatReport(config: Config, rows: List<Row>, replay: ReplayResult): String {
         val cutoff = LocalDate.parse("2026-10-01")
-        val train = trades.filter { it.entryDate < cutoff }
-        val test = trades.filter { !it.entryDate.isBefore(cutoff) }
+        val train = replay.closed.filter { it.entryDate < cutoff }
+        val test = replay.closed.filter { !it.entryDate.isBefore(cutoff) }
         return buildString {
-            appendLine("XAU_REPLAY ${config.name}: candles=${rows.size}, first=${rows.first().date}, last=${rows.last().date}, min=${config.minimumCandles}, ema=${config.longEmaPeriod}")
-            appendLine(tradeStats("ALL", trades))
-            appendLine(tradeStats("TRAIN", train))
-            appendLine(tradeStats("OOS", test))
-            for (cost in listOf(0.0, 0.5, 1.0, 1.5, 2.0)) {
-                appendLine(costStats("OOS_COST_$cost", test, cost))
+            appendLine(
+                "XAU_REPLAY ${config.name}: candles=${rows.size}, first=${rows.first().date}, " +
+                    "last=${rows.last().date}, min=${config.minimumCandles}, ema=${config.longEmaPeriod}, " +
+                    "spreadUsdPerOz=$spreadUsdPerOz, openAtDataEnd=${replay.openAtDataEnd}"
+            )
+            appendLine(tradeStats("ALL_CLOSED", replay.closed))
+            appendLine(tradeStats("TRAIN_CLOSED", train))
+            appendLine(tradeStats("OOS_CLOSED", test))
+            for (slippage in listOf(0.0, 0.02, 0.05)) {
+                appendLine(costStats("OOS_SLIPPAGE_PER_SIDE_$slippage", test, slippage))
             }
             test.groupBy { it.entryDate.withDayOfMonth(1) }.toSortedMap().forEach { (month, monthly) ->
-                appendLine("XAU_MONTH ${config.name} ${month}: ${tradeStats("OOS_MONTH", monthly)}")
+                appendLine("XAU_MONTH ${config.name} ${month}: ${tradeStats("OOS_MONTH_CLOSED", monthly)}")
             }
         }
     }
@@ -197,28 +231,24 @@ class XauCsvSignalReplayTest {
         val grossLoss = -losses.sumOf { it.r }
         val net = trades.sumOf { it.r }
         val pf = if (grossLoss > 0.0) grossProfit / grossLoss else Double.POSITIVE_INFINITY
-        return "XAU_REPLAY_$label trades=${trades.size}, wins=${wins.size}, losses=${losses.size}, winRate=${if (trades.isEmpty()) 0.0 else wins.size * 100.0 / trades.size}, netR=$net, PF=$pf, SL=${trades.count { it.exit == "SL" }}, TP3=${trades.count { it.exit == "TP3" }}, DATA_END=${trades.count { it.exit == "DATA_END" }}"
+        return "XAU_REPLAY_$label trades=${trades.size}, wins=${wins.size}, losses=${losses.size}, " +
+            "winRate=${if (trades.isEmpty()) 0.0 else wins.size * 100.0 / trades.size}, " +
+            "netR=$net, PF=$pf, SL=${trades.count { it.exit == "SL" }}, TP3=${trades.count { it.exit == "TP3" }}"
     }
 
-    // costUsd is an illustrative all-in round-trip cost per ounce, not a quoted broker spread.
-    private fun costStats(label: String, trades: List<Trade>, costUsd: Double): String {
-        val adjusted = trades.map { it.r - costUsd / it.riskDistance }
+    // Slippage is charged adversely on both entry and exit, in USD per ounce per side.
+    private fun costStats(label: String, trades: List<Trade>, slippagePerSide: Double): String {
+        val adjusted = trades.map { trade ->
+            trade.r - (2.0 * slippagePerSide / trade.riskDistance)
+        }
         val wins = adjusted.filter { it > 0.0 }
         val losses = adjusted.filter { it < 0.0 }
         val grossProfit = wins.sum()
         val grossLoss = -losses.sum()
         val net = adjusted.sum()
         val pf = if (grossLoss > 0.0) grossProfit / grossLoss else Double.POSITIVE_INFINITY
-        return "${label} costUsdPerOz=$costUsd trades=${trades.size}, winRate=${if (adjusted.isEmpty()) 0.0 else wins.size * 100.0 / adjusted.size}, netR=$net, PF=$pf, negativeTrades=${losses.size}"
-    }
-
-    private fun printTradeStats(label: String, trades: List<Trade>) {
-        val wins = trades.filter { it.r > 0.0 }
-        val losses = trades.filter { it.r < 0.0 }
-        val grossProfit = wins.sumOf { it.r }
-        val grossLoss = -losses.sumOf { it.r }
-        val net = trades.sumOf { it.r }
-        val pf = if (grossLoss > 0.0) grossProfit / grossLoss else Double.POSITIVE_INFINITY
-        println("XAU_REPLAY_$label trades=${trades.size}, wins=${wins.size}, losses=${losses.size}, winRate=${if (trades.isEmpty()) 0.0 else wins.size * 100.0 / trades.size}, netR=$net, PF=$pf, SL=${trades.count { it.exit == "SL" }}, TP3=${trades.count { it.exit == "TP3" }}, DATA_END=${trades.count { it.exit == "DATA_END" }}")
+        return "$label spreadAlreadyIncluded=true, slippageUsdPerSide=$slippagePerSide, " +
+            "closedTrades=${trades.size}, winRate=${if (adjusted.isEmpty()) 0.0 else wins.size * 100.0 / adjusted.size}, " +
+            "netR=$net, PF=$pf, negativeTrades=${losses.size}"
     }
 }
