@@ -315,6 +315,7 @@ class XauCsvSignalReplayTest {
 
     private data class RangeTrade(
         val entryDate: LocalDate,
+        val exitDate: LocalDate,
         val isBuy: Boolean,
         val r: Double,
         val exit: String,
@@ -470,6 +471,7 @@ class XauCsvSignalReplayTest {
                 else (bar.high - resistance.center) / atr
             trades += RangeTrade(
                 entryDate = entryBar.date,
+                exitDate = rows[exitIndex].date,
                 isBuy = isBuy,
                 r = signedMove / risk,
                 exit = exitReason,
@@ -727,9 +729,16 @@ class XauCsvSignalReplayTest {
 
         for (config in configs) {
             val all = replayPivotRange(loadRows(config), config)
-            val train = all.filter { it.entryDate < trainEnd }
-            val validation = all.filter { !it.entryDate.isBefore(trainEnd) && it.entryDate < validationEnd }
-            val finalTest = all.filter { !it.entryDate.isBefore(validationEnd) }
+            // A trade belongs to a segment only when BOTH entry and exit are inside it.
+            // This prevents a pre-cutoff trade from importing a future outcome into training.
+            val train = all.filter { it.entryDate < trainEnd && it.exitDate < trainEnd }
+            val validation = all.filter {
+                !it.entryDate.isBefore(trainEnd) && it.entryDate < validationEnd &&
+                    !it.exitDate.isBefore(trainEnd) && it.exitDate < validationEnd
+            }
+            val finalTest = all.filter {
+                !it.entryDate.isBefore(validationEnd) && !it.exitDate.isBefore(validationEnd)
+            }
 
             fun accepts(t: RangeTrade, f: Filter): Boolean {
                 if (t.rangeWidthAtr > f.maxWidthAtr || t.rewardRisk < f.minRewardRisk ||
@@ -781,6 +790,82 @@ class XauCsvSignalReplayTest {
             // A candidate is not considered deployable merely because it was selected.
             // Keep the experiment visible even when the final sample is small or negative.
             assertTrue("${config.name}: replay data must be chronological", all.zipWithNext().all { it.first.entryDate <= it.second.entryDate })
+        }
+    }
+
+
+    /**
+     * Leak-free expanding-window monthly walk-forward for the range strategy.
+     * Each fold selects parameters only from trades fully closed before the month,
+     * then evaluates only trades both opened and closed inside that next month.
+     */
+    @Test
+    fun rangeFiltersMonthlyExpandingWalkForwardLeakFree() {
+        val configs = listOf(
+            Config("M5", 5, 200, 200),
+            Config("M15", 15, 200, 200),
+            Config("M30", 30, 160, 160)
+        )
+        val folds = listOf(
+            LocalDate.parse("2026-09-01") to LocalDate.parse("2026-10-01"),
+            LocalDate.parse("2026-10-01") to LocalDate.parse("2026-11-01"),
+            LocalDate.parse("2026-11-01") to LocalDate.parse("2026-12-01"),
+            LocalDate.parse("2026-12-01") to LocalDate.parse("2026-12-12")
+        )
+        data class Filter(
+            val name: String, val maxWidthAtr: Double, val minRewardRisk: Double,
+            val minBodyRatio: Double, val minTouches: Int,
+            val buyCloseMin: Double, val sellCloseMax: Double
+        )
+        val candidates = listOf(
+            Filter("balanced", 4.0, 1.3, 0.25, 2, 0.65, 0.35),
+            Filter("quality", 4.0, 1.6, 0.40, 2, 0.70, 0.30),
+            Filter("tight_zone", 3.5, 1.3, 0.25, 3, 0.65, 0.35),
+            Filter("strong_rejection", 6.0, 1.3, 0.50, 2, 0.75, 0.25),
+            Filter("wide_rr", 6.0, 2.0, 0.25, 2, 0.65, 0.35)
+        )
+        for (config in configs) {
+            val all = replayPivotRange(loadRows(config), config)
+            for ((start, end) in folds) {
+                val train = all.filter { it.entryDate < start && it.exitDate < start }
+                val test = all.filter {
+                    !it.entryDate.isBefore(start) && it.entryDate < end &&
+                        !it.exitDate.isBefore(start) && it.exitDate < end
+                }
+                fun accepts(t: RangeTrade, f: Filter): Boolean {
+                    if (t.rangeWidthAtr > f.maxWidthAtr || t.rewardRisk < f.minRewardRisk ||
+                        t.candleBodyRatio < f.minBodyRatio ||
+                        minOf(t.supportTouches, t.resistanceTouches) < f.minTouches) return false
+                    return if (t.isBuy) t.closeLocation >= f.buyCloseMin
+                        else t.closeLocation <= f.sellCloseMax
+                }
+                fun score(group: List<RangeTrade>): Double {
+                    if (group.size < 8) return Double.NEGATIVE_INFINITY
+                    val grossWin = group.filter { it.r > 0.0 }.sumOf { it.r }
+                    val grossLoss = -group.filter { it.r < 0.0 }.sumOf { it.r }
+                    val pf = if (grossLoss > 0.0) grossWin / grossLoss else if (grossWin > 0.0) 5.0 else 0.0
+                    val net = group.sumOf { it.r }
+                    return if (net > 0.0 && pf > 1.0)
+                        kotlin.math.ln(1.0 + pf) * kotlin.math.sqrt(group.size.toDouble()) + net / group.size
+                    else net / group.size
+                }
+                val selected = candidates.map { filter -> filter to train.filter { trade -> accepts(trade, filter) } }
+                    .filter { it.second.size >= 8 }.maxByOrNull { score(it.second) }
+                val chosen = selected?.first
+                val filtered = if (chosen == null) emptyList() else test.filter { accepts(it, chosen) }
+                fun stats(group: List<RangeTrade>): String {
+                    val win = group.filter { it.r > 0.0 }.sumOf { it.r }
+                    val loss = -group.filter { it.r < 0.0 }.sumOf { it.r }
+                    val pf = if (loss > 0.0) win / loss else if (win > 0.0) Double.POSITIVE_INFINITY else 0.0
+                    return "n=${group.size}, netR=${group.sumOf { it.r }}, PF=$pf, " +
+                        "BUY=${group.filter { it.isBuy }.sumOf { it.r }}, SELL=${group.filter { !it.isBuy }.sumOf { it.r }}"
+                }
+                println(
+                    "XAU_RANGE_MONTHLY_WF ${config.name} fold=$start..$end " +
+                        "trainClosed=${train.size} selected=${chosen?.name ?: "NO_CANDIDATE"} " +
+                        "baselineTest{${stats(test)}} selectedTest{${stats(filtered)}}"
+                )
+            }
         }
     }
 
