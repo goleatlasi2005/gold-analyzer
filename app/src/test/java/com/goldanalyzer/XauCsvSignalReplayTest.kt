@@ -746,7 +746,7 @@ class XauCsvSignalReplayTest {
                 val pf = if (losses > 0.0) wins / losses else if (wins > 0.0) 5.0 else 0.0
                 val net = group.sumOf { it.r }
                 // Mild sample-size penalty prevents tiny groups winning on one outlier.
-                return if (net > 0.0 && pf > 1.0) (kotlin.math.ln(1.0 + pf) * kotlin.math.sqrt(group.size)) + net / group.size
+                return if (net > 0.0 && pf > 1.0) (kotlin.math.ln(1.0 + pf) * kotlin.math.sqrt(group.size.toDouble())) + net / group.size
                     else net / group.size
             }
 
