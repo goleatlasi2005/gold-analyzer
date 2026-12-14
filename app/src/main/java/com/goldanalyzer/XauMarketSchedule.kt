@@ -70,3 +70,30 @@ object XauMarketSchedule {
         ).toMillis().coerceAtLeast(1_000L)
     }
 }
+
+/** Shared, testable gate for XAU network/analysis work and the automatic refresh loop. */
+internal object XauMarketSession {
+    /** Runs an operation only while the market is open; otherwise the operation is never invoked. */
+    suspend fun <T> runIfOpen(
+        isOpen: () -> Boolean,
+        closedMessage: String,
+        operation: suspend () -> T
+    ): T {
+        check(isOpen()) { closedMessage }
+        return operation()
+    }
+
+    /** Waits for the next opening when closed; returns false so the caller starts a fresh cycle. */
+    suspend fun runRefreshCycle(
+        isOpen: () -> Boolean,
+        waitUntilOpen: suspend () -> Unit,
+        refresh: suspend () -> Unit
+    ): Boolean {
+        if (!isOpen()) {
+            waitUntilOpen()
+            return false
+        }
+        refresh()
+        return true
+    }
+}
