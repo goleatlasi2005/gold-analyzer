@@ -54,7 +54,13 @@ object CombinedSignalEngine {
 
         // امتیاز نهایی بر اساس وزن هر تایم‌فریم
         val weightedScore = signals.sumOf { item ->
-            item.signal.score * item.weightPercent
+            val signal = item.signal
+            val eligibleScore = when {
+                signal.score > 0 && !signal.buyEnabled -> 0
+                signal.score < 0 && !signal.sellEnabled -> 0
+                else -> signal.score
+            }
+            eligibleScore * item.weightPercent
         } / 100.0
 
         val finalScore = weightedScore
