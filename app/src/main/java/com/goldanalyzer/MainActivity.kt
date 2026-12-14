@@ -741,13 +741,17 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
 LaunchedEffect(selectedMarket, selectedTimeframe, appInForeground) {
     if (selectedMarket == "انس جهانی طلا" && appInForeground) {
         while (true) {
-            if (!XauMarketSchedule.isOpen()) {
-                // تا بازگشایی بازار صبر کن؛ در این بازه هیچ تحلیل یا درخواست Twelve Data نداریم.
-                delay(XauMarketSchedule.millisUntilNextOpen())
-                continue
-            }
-
-            refreshXauSnapshot(forceRefresh = false)
+            val refreshWasRun = XauMarketSession.runRefreshCycle(
+                isOpen = XauMarketSchedule::isOpen,
+                waitUntilOpen = {
+                    // تا بازگشایی بازار صبر کن؛ سپس چرخه بعدی دریافت و تحلیل را اجرا می‌کند.
+                    delay(XauMarketSchedule.millisUntilNextOpen())
+                },
+                refresh = {
+                    refreshXauSnapshot(forceRefresh = false)
+                }
+            )
+            if (!refreshWasRun) continue
 
             val snapshotFailed =
                 chartError != null ||
