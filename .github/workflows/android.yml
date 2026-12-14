@@ -28,7 +28,7 @@ jobs:
 
 
       - name: Fetch fresh M5 candles for untouched boundary validation
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/xau-persistent-history')
         env:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
         run: |
