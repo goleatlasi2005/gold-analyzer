@@ -690,4 +690,98 @@ class XauCsvSignalReplayTest {
             "closedTrades=${trades.size}, winRate=${if (adjusted.isEmpty()) 0.0 else wins.size * 100.0 / adjusted.size}, " +
             "netR=$net, PF=$pf, negativeTrades=${losses.size}"
     }
+
+    /**
+     * Walk-forward research only. Candidate filters use features known at the
+     * signal candle close; no future trade outcome is used to form a feature.
+     * Parameters are selected on the pre-Oct training segment, checked on Oct,
+     * and reported separately on Nov-Dec as an untouched final segment.
+     */
+    @Test
+    fun adaptiveRangeFiltersWalkForwardM5M15M30() {
+        val configs = listOf(
+            Config("M5", 5, 200, 200),
+            Config("M15", 15, 200, 200),
+            Config("M30", 30, 160, 160)
+        )
+        val trainEnd = LocalDate.parse("2026-10-01")
+        val validationEnd = LocalDate.parse("2026-11-01")
+
+        data class Filter(
+            val name: String,
+            val maxWidthAtr: Double,
+            val minRewardRisk: Double,
+            val minBodyRatio: Double,
+            val minTouches: Int,
+            val buyCloseMin: Double,
+            val sellCloseMax: Double
+        )
+
+        val candidates = listOf(
+            Filter("balanced", 4.0, 1.3, 0.25, 2, 0.65, 0.35),
+            Filter("quality", 4.0, 1.6, 0.40, 2, 0.70, 0.30),
+            Filter("tight_zone", 3.5, 1.3, 0.25, 3, 0.65, 0.35),
+            Filter("strong_rejection", 6.0, 1.3, 0.50, 2, 0.75, 0.25),
+            Filter("wide_rr", 6.0, 2.0, 0.25, 2, 0.65, 0.35)
+        )
+
+        for (config in configs) {
+            val all = replayPivotRange(loadRows(config), config)
+            val train = all.filter { it.entryDate < trainEnd }
+            val validation = all.filter { !it.entryDate.isBefore(trainEnd) && it.entryDate < validationEnd }
+            val finalTest = all.filter { !it.entryDate.isBefore(validationEnd) }
+
+            fun accepts(t: RangeTrade, f: Filter): Boolean {
+                if (t.rangeWidthAtr > f.maxWidthAtr || t.rewardRisk < f.minRewardRisk ||
+                    t.candleBodyRatio < f.minBodyRatio ||
+                    minOf(t.supportTouches, t.resistanceTouches) < f.minTouches) return false
+                return if (t.isBuy) t.closeLocation >= f.buyCloseMin
+                    else t.closeLocation <= f.sellCloseMax
+            }
+
+            fun score(group: List<RangeTrade>): Double {
+                if (group.size < 8) return Double.NEGATIVE_INFINITY
+                val wins = group.filter { it.r > 0.0 }.sumOf { it.r }
+                val losses = -group.filter { it.r < 0.0 }.sumOf { it.r }
+                val pf = if (losses > 0.0) wins / losses else if (wins > 0.0) 5.0 else 0.0
+                val net = group.sumOf { it.r }
+                // Mild sample-size penalty prevents tiny groups winning on one outlier.
+                return if (net > 0.0 && pf > 1.0) (kotlin.math.ln(1.0 + pf) * kotlin.math.sqrt(group.size)) + net / group.size
+                    else net / group.size
+            }
+
+            val selected = candidates.map { filter ->
+                filter to train.filter { accepts(it, filter) }
+            }.filter { it.second.size >= 8 }
+                .maxByOrNull { score(it.second) }
+
+            fun report(label: String, group: List<RangeTrade>): String {
+                val wins = group.filter { it.r > 0.0 }.sumOf { it.r }
+                val losses = -group.filter { it.r < 0.0 }.sumOf { it.r }
+                val pf = if (losses > 0.0) wins / losses else if (wins > 0.0) Double.POSITIVE_INFINITY else 0.0
+                return "$label n=${group.size} netR=${group.sumOf { it.r }} PF=$pf " +
+                    "BUY_n=${group.count { it.isBuy }} BUY_R=${group.filter { it.isBuy }.sumOf { it.r }} " +
+                    "SELL_n=${group.count { !it.isBuy }} SELL_R=${group.filter { !it.isBuy }.sumOf { it.r }}"
+            }
+
+            val chosen = selected?.first
+            val trainSelected = selected?.second.orEmpty()
+            val validationSelected = if (chosen == null) emptyList() else validation.filter { accepts(it, chosen) }
+            val finalSelected = if (chosen == null) emptyList() else finalTest.filter { accepts(it, chosen) }
+
+            println(
+                "XAU_ADAPTIVE_WALK_FORWARD ${config.name} candidate=${chosen?.name ?: "NO_TRAIN_CANDIDATE"} " +
+                    "params=${chosen ?: "none"} | " + report("BASE_TRAIN", train) + " | " +
+                    report("SELECTED_TRAIN", trainSelected) + " | " +
+                    report("BASE_VALIDATION_OCT", validation) + " | " +
+                    report("SELECTED_VALIDATION_OCT", validationSelected) + " | " +
+                    report("BASE_FINAL_NOV_DEC", finalTest) + " | " +
+                    report("SELECTED_FINAL_NOV_DEC", finalSelected)
+            )
+            // A candidate is not considered deployable merely because it was selected.
+            // Keep the experiment visible even when the final sample is small or negative.
+            assertTrue("${config.name}: replay data must be chronological", all.zipWithNext().all { it.first.entryDate <= it.second.entryDate })
+        }
+    }
+
 }
