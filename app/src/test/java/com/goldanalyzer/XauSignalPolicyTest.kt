@@ -8,7 +8,7 @@ class XauSignalPolicyTest {
 
     @Test
     fun xauTimeframesUseBacktestedDirectionalThresholds() {
-        assertEquals(SignalThresholdPolicy(null, 50), XauSignalPolicy.forInterval(15, true))
+        assertEquals(SignalThresholdPolicy(null, 50, 20.0), XauSignalPolicy.forInterval(15, true))
         assertEquals(SignalThresholdPolicy(null, 40), XauSignalPolicy.forInterval(30, true))
         assertEquals(SignalThresholdPolicy(45, 45), XauSignalPolicy.forInterval(240, true))
     }
