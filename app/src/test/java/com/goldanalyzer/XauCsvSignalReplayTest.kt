@@ -35,7 +35,8 @@ class XauCsvSignalReplayTest {
 
     private data class ReplayResult(
         val closed: List<Trade>,
-        val openAtDataEnd: Int
+        val openAtDataEnd: Int,
+        val skippedInvalidEntry: Int
     )
 
     private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -128,6 +129,7 @@ class XauCsvSignalReplayTest {
         val policy = XauSignalPolicy.forInterval(config.intervalMinutes, true)
         val closed = mutableListOf<Trade>()
         var openAtDataEnd = 0
+        var skippedInvalidEntry = 0
         val warmup = maxOf(config.minimumCandles, config.longEmaPeriod)
         var i = warmup - 1
 
@@ -153,15 +155,18 @@ class XauCsvSignalReplayTest {
             val entryIndex = i + 1
             val entryBar = rows[entryIndex]
             val isBuy = signal.type == SignalType.BUY
+            // Keep production SL/TP levels anchored to the signal candle close.
+            // Do not recalculate them from the fill price: Bid/Ask must be a real cost.
             val entry = if (isBuy) entryBar.open + halfSpread else entryBar.open - halfSpread
-            val riskDistance = signal.atr * 1.5
-            if (!riskDistance.isFinite() || riskDistance <= 0.0) {
+            val stop = signal.stopLoss
+            val target = signal.takeProfit3
+            val riskDistance = if (isBuy) entry - stop else stop - entry
+            if (!riskDistance.isFinite() || riskDistance <= 0.0 ||
+                (isBuy && target <= entry) || (!isBuy && target >= entry)) {
+                skippedInvalidEntry++
                 i++
                 continue
             }
-
-            val stop = if (isBuy) entry - riskDistance else entry + riskDistance
-            val target = if (isBuy) entry + riskDistance * 3.0 else entry - riskDistance * 3.0
 
             var exitPrice: Double? = null
             var exitIndex = entryIndex
@@ -169,25 +174,14 @@ class XauCsvSignalReplayTest {
 
             for (j in entryIndex..rows.lastIndex) {
                 val bar = rows[j]
-                // Convert mid candle extremes to executable Bid (long) / Ask (short).
+                // Longs liquidate at Bid; shorts cover at Ask.
                 val executableHigh = if (isBuy) bar.high - halfSpread else bar.high + halfSpread
                 val executableLow = if (isBuy) bar.low - halfSpread else bar.low + halfSpread
                 val stopHit = if (isBuy) executableLow <= stop else executableHigh >= stop
                 val targetHit = if (isBuy) executableHigh >= target else executableLow <= target
-
                 // Conservative same-candle rule: stop wins if both levels are touched.
-                if (stopHit) {
-                    exitPrice = stop
-                    exitIndex = j
-                    exitReason = "SL"
-                    break
-                }
-                if (targetHit) {
-                    exitPrice = target
-                    exitIndex = j
-                    exitReason = "TP3"
-                    break
-                }
+                if (stopHit) { exitPrice = stop; exitIndex = j; exitReason = "SL"; break }
+                if (targetHit) { exitPrice = target; exitIndex = j; exitReason = "TP3"; break }
             }
 
             if (exitPrice == null) {
@@ -199,7 +193,7 @@ class XauCsvSignalReplayTest {
             closed.add(Trade(entryBar.date, signedMove / riskDistance, exitReason, riskDistance, isBuy))
             i = maxOf(entryIndex, exitIndex) + 1
         }
-        return ReplayResult(closed, openAtDataEnd)
+        return ReplayResult(closed, openAtDataEnd, skippedInvalidEntry)
     }
 
     private fun formatReport(config: Config, rows: List<Row>, replay: ReplayResult): String {
