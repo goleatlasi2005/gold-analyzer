@@ -8,6 +8,8 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.io.FileInputStream
+import java.util.zip.GZIPInputStream
 
 /**
  * Research replay of production SignalEngine using uploaded CSV candles.
@@ -75,6 +77,7 @@ class XauCsvSignalReplayTest {
     )
 
     private fun loadRows(config: Config): List<Row> {
+        if (config.intervalMinutes == null) return loadDailySeedRows()
         val file = File("../${config.name}_filtered_6m.csv")
         require(file.isFile) { "CSV not found from app module working directory: ${file.absolutePath}" }
         val lines = file.readLines()
@@ -118,6 +121,38 @@ class XauCsvSignalReplayTest {
                 close = close
             )
         }
+    }
+
+    /** Load the full 250-candle D1 archive bundled with the app, not the shorter 148-row CSV. */
+    private fun loadDailySeedRows(): List<Row> {
+        val file = File("src/main/assets/xau_history_seed.csv.gz")
+        require(file.isFile) { "Daily seed not found: ${file.absolutePath}" }
+        val rows = mutableListOf<Row>()
+        GZIPInputStream(FileInputStream(file)).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { line ->
+                val cells = line.split(',')
+                if (cells.size != 7 || cells[0] != "D1") return@forEach
+                val date = LocalDate.parse(cells[1])
+                val open = cells[2].toDouble()
+                val high = cells[3].toDouble()
+                val low = cells[4].toDouble()
+                val close = cells[5].toDouble()
+                val volume = cells[6].toDoubleOrNull() ?: 0.0
+                val openMillis = date.atStartOfDay(dailyZone).toInstant().toEpochMilli()
+                val closeMillis = date.plusDays(1).atStartOfDay(dailyZone)
+                    .toInstant().toEpochMilli() - 1L
+                rows += Row(
+                    candle = Candle(openMillis, open, high, low, close, volume, closeMillis),
+                    date = date,
+                    open = open,
+                    high = high,
+                    low = low,
+                    close = close
+                )
+            }
+        }
+        require(rows.size == 250) { "Expected 250 D1 seed candles, found ${rows.size}" }
+        return rows.sortedBy { it.candle.openTime }
     }
 
     /**
@@ -209,6 +244,11 @@ class XauCsvSignalReplayTest {
             appendLine(tradeStats("ALL_CLOSED", replay.closed))
             appendLine(tradeStats("TRAIN_CLOSED", train))
             appendLine(tradeStats("OOS_CLOSED", test))
+            if (config.name == "M5") {
+                appendLine(tradeStats("OOS_BUY_ONLY", test.filter { it.isBuy }))
+                appendLine(tradeStats("OOS_SELL_ONLY", test.filter { !it.isBuy }))
+                appendLine(m5Diagnostics(test))
+            }
             for (slippage in listOf(0.0, 0.02, 0.05)) {
                 appendLine(costStats("OOS_SLIPPAGE_PER_SIDE_$slippage", test, slippage))
             }
@@ -216,6 +256,30 @@ class XauCsvSignalReplayTest {
                 appendLine("XAU_MONTH ${config.name} ${month}: ${tradeStats("OOS_MONTH_CLOSED", monthly)}")
             }
         }
+    }
+
+    private fun m5Diagnostics(trades: List<Trade>): String {
+        var equity = 0.0
+        var peak = 0.0
+        var maxDrawdown = 0.0
+        var losingStreak = 0
+        var maxLosingStreak = 0
+        for (trade in trades) {
+            equity += trade.r
+            peak = maxOf(peak, equity)
+            maxDrawdown = maxOf(maxDrawdown, peak - equity)
+            if (trade.r < 0.0) {
+                losingStreak++
+                maxLosingStreak = maxOf(maxLosingStreak, losingStreak)
+            } else {
+                losingStreak = 0
+            }
+        }
+        val avgR = if (trades.isEmpty()) 0.0 else trades.sumOf { it.r } / trades.size
+        val activeDays = trades.map { it.entryDate }.distinct().size
+        return "XAU_M5_DIAGNOSTICS maxDrawdownR=$maxDrawdown, " +
+            "maxConsecutiveLosses=$maxLosingStreak, averageRPerTrade=$avgR, " +
+            "activeEntryDays=$activeDays, tradesPerActiveDay=${if (activeDays == 0) 0.0 else trades.size.toDouble() / activeDays}"
     }
 
     private fun tradeStats(label: String, trades: List<Trade>): String {
