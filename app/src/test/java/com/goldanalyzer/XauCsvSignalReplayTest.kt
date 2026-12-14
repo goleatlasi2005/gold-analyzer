@@ -40,14 +40,17 @@ class XauCsvSignalReplayTest {
             Config("D1", null, 200, 200)
         )
 
+        val reports = mutableListOf<String>()
         for (config in configs) {
             val rows = loadRows(config)
             val trades = replay(rows, config)
-            printReport(config, rows, trades)
+            reports += formatReport(config, rows, trades)
             assertTrue("${config.name}: no invalid candles should reach replay", rows.all {
                 TimeframeAnalysisStore.isValidCandle(it.candle)
             })
         }
+        // Temporary diagnostic failure makes the full report visible in GitHub Actions logs.
+        throw AssertionError("KOTLIN_REPLAY_REPORT\\n" + reports.joinToString("\\n"))
     }
 
     private data class Config(
@@ -170,15 +173,26 @@ class XauCsvSignalReplayTest {
         return trades
     }
 
-    private fun printReport(config: Config, rows: List<Row>, trades: List<Trade>) {
+    private fun formatReport(config: Config, rows: List<Row>, trades: List<Trade>): String {
         val cutoff = LocalDate.parse("2026-10-01")
         val train = trades.filter { it.entryDate < cutoff }
         val test = trades.filter { !it.entryDate.isBefore(cutoff) }
-        println("XAU_REPLAY ${config.name}: candles=${rows.size}, first=${rows.first().date}, last=${rows.last().date}, min=${config.minimumCandles}, ema=${config.longEmaPeriod}")
-        printTradeStats("ALL", trades)
-        printTradeStats("TRAIN", train)
-        printTradeStats("OOS", test)
-        println("XAU_REPLAY_END ${config.name}")
+        return buildString {
+            appendLine("XAU_REPLAY ${config.name}: candles=${rows.size}, first=${rows.first().date}, last=${rows.last().date}, min=${config.minimumCandles}, ema=${config.longEmaPeriod}")
+            appendLine(tradeStats("ALL", trades))
+            appendLine(tradeStats("TRAIN", train))
+            appendLine(tradeStats("OOS", test))
+        }
+    }
+
+    private fun tradeStats(label: String, trades: List<Trade>): String {
+        val wins = trades.filter { it.r > 0.0 }
+        val losses = trades.filter { it.r < 0.0 }
+        val grossProfit = wins.sumOf { it.r }
+        val grossLoss = -losses.sumOf { it.r }
+        val net = trades.sumOf { it.r }
+        val pf = if (grossLoss > 0.0) grossProfit / grossLoss else Double.POSITIVE_INFINITY
+        return "XAU_REPLAY_$label trades=${trades.size}, wins=${wins.size}, losses=${losses.size}, winRate=${if (trades.isEmpty()) 0.0 else wins.size * 100.0 / trades.size}, netR=$net, PF=$pf, SL=${trades.count { it.exit == "SL" }}, TP3=${trades.count { it.exit == "TP3" }}, DATA_END=${trades.count { it.exit == "DATA_END" }}"
     }
 
     private fun printTradeStats(label: String, trades: List<Trade>) {
