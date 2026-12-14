@@ -320,7 +320,12 @@ class XauCsvSignalReplayTest {
         val exit: String,
         val rangeWidthAtr: Double,
         val supportTouches: Int,
-        val resistanceTouches: Int
+        val resistanceTouches: Int,
+        val rewardRisk: Double,
+        val candleBodyRatio: Double,
+        val closeLocation: Double,
+        val boundaryPenetrationAtr: Double,
+        val barsHeld: Int
     )
 
     private data class PivotPoint(val index: Int, val price: Double)
@@ -458,6 +463,11 @@ class XauCsvSignalReplayTest {
 
             if (exitPrice == null) break
             val signedMove = if (isBuy) exitPrice - entry else entry - exitPrice
+            val candleSpan = (bar.high - bar.low).coerceAtLeast(1e-9)
+            val bodyRatio = kotlin.math.abs(bar.close - bar.open) / candleSpan
+            val closeLocation = ((bar.close - bar.low) / candleSpan).coerceIn(0.0, 1.0)
+            val penetrationAtr = if (isBuy) (support.center - bar.low) / atr
+                else (bar.high - resistance.center) / atr
             trades += RangeTrade(
                 entryDate = entryBar.date,
                 isBuy = isBuy,
@@ -465,7 +475,12 @@ class XauCsvSignalReplayTest {
                 exit = exitReason,
                 rangeWidthAtr = widthAtr,
                 supportTouches = support.touches,
-                resistanceTouches = resistance.touches
+                resistanceTouches = resistance.touches,
+                rewardRisk = reward / risk,
+                candleBodyRatio = bodyRatio,
+                closeLocation = closeLocation,
+                boundaryPenetrationAtr = penetrationAtr,
+                barsHeld = exitIndex - i
             )
             i = exitIndex + 1
         }
@@ -499,10 +514,51 @@ class XauCsvSignalReplayTest {
         val monthly = oos.groupBy { it.entryDate.withDayOfMonth(1) }.toSortedMap()
             .entries.joinToString(" | ") { (month, group) -> stats(month.toString(), group) }
         val touchInfo = oos.joinToString { "S${it.supportTouches}/R${it.resistanceTouches}" }
+        fun bucket(label: String, group: List<RangeTrade>): String = stats(label, group)
+        val widthBuckets = listOf(
+            "2.5-4ATR" to oos.filter { it.rangeWidthAtr < 4.0 },
+            "4-6ATR" to oos.filter { it.rangeWidthAtr >= 4.0 && it.rangeWidthAtr < 6.0 },
+            "6-8ATR" to oos.filter { it.rangeWidthAtr >= 6.0 && it.rangeWidthAtr < 8.0 },
+            "8-10ATR" to oos.filter { it.rangeWidthAtr >= 8.0 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val rrBuckets = listOf(
+            "RR1.3-1.6" to oos.filter { it.rewardRisk < 1.6 },
+            "RR1.6-2" to oos.filter { it.rewardRisk >= 1.6 && it.rewardRisk < 2.0 },
+            "RR2plus" to oos.filter { it.rewardRisk >= 2.0 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val touchBuckets = listOf(
+            "both2" to oos.filter { it.supportTouches == 2 && it.resistanceTouches == 2 },
+            "any3plus" to oos.filter { it.supportTouches >= 3 || it.resistanceTouches >= 3 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val candleBuckets = listOf(
+            "weakBody_lt0.25" to oos.filter { it.candleBodyRatio < 0.25 },
+            "body_0.25-0.5" to oos.filter { it.candleBodyRatio >= 0.25 && it.candleBodyRatio < 0.5 },
+            "body_ge0.5" to oos.filter { it.candleBodyRatio >= 0.5 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val sideCloseBuckets = listOf(
+            "BUY_closeTop_gt0.7" to oos.filter { it.isBuy && it.closeLocation >= 0.7 },
+            "BUY_closeLow_lt0.5" to oos.filter { it.isBuy && it.closeLocation < 0.5 },
+            "SELL_closeLow_lt0.3" to oos.filter { !it.isBuy && it.closeLocation <= 0.3 },
+            "SELL_closeHigh_gt0.5" to oos.filter { !it.isBuy && it.closeLocation > 0.5 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val penetrationBuckets = listOf(
+            "penetration_lt0.1ATR" to oos.filter { it.boundaryPenetrationAtr < 0.1 },
+            "penetration_0.1-0.35ATR" to oos.filter { it.boundaryPenetrationAtr >= 0.1 && it.boundaryPenetrationAtr < 0.35 },
+            "penetration_ge0.35ATR" to oos.filter { it.boundaryPenetrationAtr >= 0.35 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
+        val holdBuckets = listOf(
+            "held_1-3bars" to oos.filter { it.barsHeld in 1..3 },
+            "held_4-10bars" to oos.filter { it.barsHeld in 4..10 },
+            "held_gt10bars" to oos.filter { it.barsHeld > 10 }
+        ).joinToString(" | ") { bucket(it.first, it.second) }
         return "XAU_PIVOT_RANGE_V2 $name " + stats("ALL", trades) + " | " +
             stats("OOS", oos) + " | BUY " + stats("BUY", oos.filter { it.isBuy }) +
             " | SELL " + stats("SELL", oos.filter { !it.isBuy }) +
-            " | MONTHS " + monthly + " | TOUCHES " + touchInfo
+            " | MONTHS " + monthly + " | WIDTH " + widthBuckets +
+            " | RR " + rrBuckets + " | TOUCH " + touchBuckets +
+            " | CANDLE_BODY " + candleBuckets + " | CLOSE_LOCATION " + sideCloseBuckets +
+            " | BOUNDARY_PENETRATION " + penetrationBuckets + " | HOLD " + holdBuckets +
+            " | TOUCHES " + touchInfo
     }
 
     private fun regimeDirectionStats(name: String, trades: List<Trade>): String {
