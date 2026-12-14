@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDateTime
@@ -61,4 +62,73 @@ class XauMarketScheduleTest {
 
         assertEquals(LocalDateTime.parse("2026-12-21T01:00"), actualOpen)
     }
+    @Test
+    fun closedMarketBlocksNetworkAndAnalysisOperations() = runBlocking {
+        var marketOpen = false
+        var networkRequests = 0
+        var analysisRuns = 0
+
+        try {
+            XauMarketSession.runIfOpen(
+                isOpen = { marketOpen },
+                closedMessage = "closed"
+            ) { networkRequests++ }
+        } catch (_: IllegalStateException) {
+        }
+
+        try {
+            XauMarketSession.runIfOpen(
+                isOpen = { marketOpen },
+                closedMessage = "closed"
+            ) { analysisRuns++ }
+        } catch (_: IllegalStateException) {
+        }
+
+        assertEquals(0, networkRequests)
+        assertEquals(0, analysisRuns)
+
+        marketOpen = true
+        XauMarketSession.runIfOpen(
+            isOpen = { marketOpen },
+            closedMessage = "closed"
+        ) { networkRequests++ }
+        XauMarketSession.runIfOpen(
+            isOpen = { marketOpen },
+            closedMessage = "closed"
+        ) { analysisRuns++ }
+
+        assertEquals(1, networkRequests)
+        assertEquals(1, analysisRuns)
+    }
+
+    @Test
+    fun refreshLoopWaitsWhenClosedAndAutomaticallyRunsAfterOpening() = runBlocking {
+        var marketOpen = false
+        var waitCalls = 0
+        var refreshCalls = 0
+
+        val closedCycleRan = XauMarketSession.runRefreshCycle(
+            isOpen = { marketOpen },
+            waitUntilOpen = {
+                waitCalls++
+                marketOpen = true
+            },
+            refresh = { refreshCalls++ }
+        )
+
+        assertFalse(closedCycleRan)
+        assertEquals(1, waitCalls)
+        assertEquals(0, refreshCalls)
+
+        val reopenedCycleRan = XauMarketSession.runRefreshCycle(
+            isOpen = { marketOpen },
+            waitUntilOpen = { waitCalls++ },
+            refresh = { refreshCalls++ }
+        )
+
+        assertTrue(reopenedCycleRan)
+        assertEquals(1, waitCalls)
+        assertEquals(1, refreshCalls)
+    }
+
 }
