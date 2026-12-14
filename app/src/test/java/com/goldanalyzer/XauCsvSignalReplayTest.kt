@@ -377,7 +377,80 @@ class XauCsvSignalReplayTest {
         }
     }
 
-    private fun collectBoundarySamples(rows: List<Row>, config: Config): List<BoundarySample> {
+
+    /**
+     * Non-overlapping, pre-fixed boundary predictor check.
+     * Each snapshot is exactly 20 bars apart, matching the 20-bar label horizon,
+     * so outcome windows do not overlap. Thresholds are fixed from the prior
+     * exploratory pass; this is a robustness check, not a pristine untouched test.
+     */
+    @Test
+    fun nonOverlappingFixedBoundaryRules() {
+        val configs = listOf(
+            Config("M5", 5, 200, 200), Config("M15", 15, 200, 200),
+            Config("M30", 30, 160, 160), Config("H1", 60, 130, 100)
+        )
+        val cutoff = LocalDate.parse("2026-10-01")
+        for (config in configs) {
+            val samples = collectBoundarySamples(loadRows(config), config, stepBars = 20)
+            val train = samples.filter { it.date.isBefore(cutoff) }
+            val test = samples.filter { !it.date.isBefore(cutoff) }
+
+            fun report(label: String, group: List<BoundarySample>): String {
+                val n = group.size
+                val confirmed = group.count { it.outcome.startsWith("CONFIRMED_") }
+                val failed = group.count { it.outcome.startsWith("FAILED_") }
+                val noBreak = group.count { it.outcome == "NO_BREAK_20" }
+                val unresolved = group.count { it.outcome.startsWith("UNRESOLVED_") }
+                val decisive = confirmed + failed + noBreak
+                val rate = if (n == 0) 0.0 else confirmed * 100.0 / n
+                val decisiveRate = if (decisive == 0) 0.0 else confirmed * 100.0 / decisive
+                val p = if (decisive == 0) 0.0 else confirmed.toDouble() / decisive
+                val z = 1.96
+                val d = decisive.coerceAtLeast(1).toDouble()
+                val denom = 1.0 + z * z / d
+                val center = (p + z * z / (2.0 * d)) / denom
+                val margin = z * kotlin.math.sqrt((p * (1.0 - p) / d +
+                    z * z / (4.0 * d * d)) / (denom * denom))
+                return "$label n=$n decisive=$decisive confirmed=$confirmed rateAll=${"%.1f".format(rate)}% " +
+                    "decisiveRate=${"%.1f".format(decisiveRate)}% Wilson95=[${"%.1f".format((center-margin)*100.0)}," +
+                    "${"%.1f".format((center+margin)*100.0)}] failed=$failed noBreak=$noBreak unresolved=$unresolved"
+            }
+
+            val rules = listOf(
+                "ALL" to test,
+                "NARROW_width_lt4" to test.filter { it.widthAtr < 4.0 },
+                "NEAR_boundary_lt0.5" to test.filter { it.nearestBoundaryAtr < 0.5 },
+                "FIXED_combo_width_lt4_and_near_lt0.5" to test.filter {
+                    it.widthAtr < 4.0 && it.nearestBoundaryAtr < 0.5
+                },
+                "CONTROL_width_ge4_or_far" to test.filter {
+                    it.widthAtr >= 4.0 || it.nearestBoundaryAtr >= 0.5
+                }
+            )
+            println("XAU_NONOVERLAP_FIXED ${config.name} " +
+                report("TRAIN_JAN_SEP_ALL", train) + " | " +
+                report("TEST_OCT_DEC_ALL", test) + " | " +
+                rules.joinToString(" | ") { report(it.first, it.second) })
+            test.groupBy { it.date.withDayOfMonth(1) }.toSortedMap().forEach { (month, monthRows) ->
+                println("XAU_NONOVERLAP_MONTH ${config.name} $month " +
+                    rules.drop(1).joinToString(" | ") { (label, _) ->
+                        val group = monthRows.filter { sample ->
+                            when (label) {
+                                "NARROW_width_lt4" -> sample.widthAtr < 4.0
+                                "NEAR_boundary_lt0.5" -> sample.nearestBoundaryAtr < 0.5
+                                "FIXED_combo_width_lt4_and_near_lt0.5" ->
+                                    sample.widthAtr < 4.0 && sample.nearestBoundaryAtr < 0.5
+                                else -> sample.widthAtr >= 4.0 || sample.nearestBoundaryAtr >= 0.5
+                            }
+                        }
+                        report(label, group)
+                    })
+            }
+        }
+    }
+
+    private fun collectBoundarySamples(rows: List<Row>, config: Config, stepBars: Int = 5): List<BoundarySample> {
         val samples = mutableListOf<BoundarySample>()
         val pivotSide = 3
         val lookback = 120
@@ -387,7 +460,7 @@ class XauCsvSignalReplayTest {
             val history = rows.subList(historyStart, i + 1)
             val candles = history.map { it.candle }
             val atr = TechnicalIndicators.atr(candles, 14).lastOrNull()
-            if (atr == null || atr <= 0.0 || !atr.isFinite()) { i += 5; continue }
+            if (atr == null || atr <= 0.0 || !atr.isFinite()) { i += stepBars; continue }
             val firstPivot = maxOf(historyStart + pivotSide, i - lookback + pivotSide)
             val lastPivot = i - pivotSide
             val highs = mutableListOf<PivotPoint>()
@@ -430,7 +503,7 @@ class XauCsvSignalReplayTest {
                     }
                 }
             }
-            i += 5
+            i += stepBars
         }
         return samples
     }
