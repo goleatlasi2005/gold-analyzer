@@ -81,15 +81,17 @@ object CombinedSignalCoordinator {
             intervals
                 .map { interval ->
                     async {
-                        check(XauMarketSchedule.isOpen()) {
-                            "بازار انس تعطیل شد؛ تحلیل جدید انجام نشد."
+                        XauMarketSession.runIfOpen(
+                            isOpen = XauMarketSchedule::isOpen,
+                            closedMessage = "بازار انس تعطیل شد؛ تحلیل جدید انجام نشد."
+                        ) {
+                            interval to TimeframeAnalysisStore.analyzeSeries(
+                                series = seriesByInterval.getValue(interval),
+                                repository = repository,
+                                intervalMinutes = interval.takeIf { it > 0 },
+                                nowMillis = nowMillis
+                            )
                         }
-                        interval to TimeframeAnalysisStore.analyzeSeries(
-                            series = seriesByInterval.getValue(interval),
-                            repository = repository,
-                            intervalMinutes = interval.takeIf { it > 0 },
-                            nowMillis = nowMillis
-                        )
                     }
                 }
                 .map { it.await() }
