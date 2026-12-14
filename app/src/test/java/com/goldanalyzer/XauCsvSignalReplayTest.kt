@@ -313,6 +313,128 @@ class XauCsvSignalReplayTest {
 
 
 
+
+    /** Causal snapshots; sampled every five bars to reduce overlapping 20-bar outcomes. */
+    private data class BoundarySample(
+        val date: LocalDate, val outcome: String, val widthAtr: Double,
+        val emaDriftAtr: Double, val supportAge: Int, val resistanceAge: Int,
+        val minTouches: Int, val maxSpreadAtr: Double, val minReactionAtr: Double,
+        val position: Double, val nearestBoundaryAtr: Double,
+        val bodyRatio: Double, val closeLocation: Double
+    )
+
+    @Test
+    fun causalBoundaryPredictorDiagnostics() {
+        val configs = listOf(
+            Config("M5", 5, 200, 200), Config("M15", 15, 200, 200),
+            Config("M30", 30, 160, 160), Config("H1", 60, 130, 100)
+        )
+        for (config in configs) {
+            val samples = collectBoundarySamples(loadRows(config), config)
+            val oos = samples.filter { !it.date.isBefore(LocalDate.parse("2026-10-01")) }
+            fun stats(label: String, group: List<BoundarySample>): String {
+                val confirmed = group.count { it.outcome.startsWith("CONFIRMED_") }
+                val failed = group.count { it.outcome.startsWith("FAILED_") }
+                val unresolved = group.count { it.outcome.startsWith("UNRESOLVED_") }
+                val noBreak = group.count { it.outcome == "NO_BREAK_20" }
+                val decisive = confirmed + failed + noBreak
+                return "$label n=${group.size} confirmed=${confirmed} confirmedPct=${if (group.isEmpty()) 0.0 else confirmed * 100.0 / group.size} failed=${failed} noBreak=${noBreak} unresolved=${unresolved} decisiveConfirmedPct=${if (decisive == 0) 0.0 else confirmed * 100.0 / decisive}"
+            }
+            val buckets = listOf(
+                "WIDTH_lt4" to oos.filter { it.widthAtr < 4.0 },
+                "WIDTH_4to6" to oos.filter { it.widthAtr >= 4.0 && it.widthAtr < 6.0 },
+                "WIDTH_ge6" to oos.filter { it.widthAtr >= 6.0 },
+                "DRIFT_lt0.25" to oos.filter { it.emaDriftAtr < 0.25 },
+                "DRIFT_0.25to0.5" to oos.filter { it.emaDriftAtr >= 0.25 && it.emaDriftAtr < 0.5 },
+                "DRIFT_ge0.5" to oos.filter { it.emaDriftAtr >= 0.5 },
+                "TOUCHES_min2" to oos.filter { it.minTouches == 2 },
+                "TOUCHES_min3plus" to oos.filter { it.minTouches >= 3 },
+                "AGE_fresh20" to oos.filter { maxOf(it.supportAge, it.resistanceAge) <= 20 },
+                "AGE_21to60" to oos.filter { maxOf(it.supportAge, it.resistanceAge) in 21..60 },
+                "AGE_stale60plus" to oos.filter { maxOf(it.supportAge, it.resistanceAge) > 60 },
+                "SPREAD_le0.25" to oos.filter { it.maxSpreadAtr <= 0.25 },
+                "SPREAD_0.25to0.5" to oos.filter { it.maxSpreadAtr > 0.25 && it.maxSpreadAtr <= 0.5 },
+                "SPREAD_gt0.5" to oos.filter { it.maxSpreadAtr > 0.5 },
+                "REACTION_lt0.5" to oos.filter { it.minReactionAtr < 0.5 },
+                "REACTION_0.5to1" to oos.filter { it.minReactionAtr >= 0.5 && it.minReactionAtr < 1.0 },
+                "REACTION_ge1" to oos.filter { it.minReactionAtr >= 1.0 },
+                "NEAR_lt0.5" to oos.filter { it.nearestBoundaryAtr < 0.5 },
+                "NEAR_0.5to1" to oos.filter { it.nearestBoundaryAtr >= 0.5 && it.nearestBoundaryAtr < 1.0 },
+                "NEAR_ge1" to oos.filter { it.nearestBoundaryAtr >= 1.0 },
+                "POSITION_lower" to oos.filter { it.position <= 0.3333 },
+                "POSITION_middle" to oos.filter { it.position > 0.3333 && it.position < 0.6667 },
+                "POSITION_upper" to oos.filter { it.position >= 0.6667 },
+                "BODY_lt0.25" to oos.filter { it.bodyRatio < 0.25 },
+                "BODY_0.25to0.5" to oos.filter { it.bodyRatio >= 0.25 && it.bodyRatio < 0.5 },
+                "BODY_ge0.5" to oos.filter { it.bodyRatio >= 0.5 },
+                "CLOSE_lt0.3" to oos.filter { it.closeLocation < 0.3 },
+                "CLOSE_0.3to0.7" to oos.filter { it.closeLocation >= 0.3 && it.closeLocation <= 0.7 },
+                "CLOSE_gt0.7" to oos.filter { it.closeLocation > 0.7 }
+            )
+            println("XAU_CAUSAL_BOUNDARY ${config.name} " + stats("ALL", samples) +
+                " | " + stats("OOS_OCT_DEC", oos) + " | OOS_FEATURES " +
+                buckets.joinToString(" | ") { stats(it.first, it.second) })
+        }
+    }
+
+    private fun collectBoundarySamples(rows: List<Row>, config: Config): List<BoundarySample> {
+        val samples = mutableListOf<BoundarySample>()
+        val pivotSide = 3
+        val lookback = 120
+        var i = maxOf(config.minimumCandles, 160)
+        while (i <= rows.lastIndex - 20) {
+            val historyStart = maxOf(0, i - 999)
+            val history = rows.subList(historyStart, i + 1)
+            val candles = history.map { it.candle }
+            val atr = TechnicalIndicators.atr(candles, 14).lastOrNull()
+            if (atr == null || atr <= 0.0 || !atr.isFinite()) { i += 5; continue }
+            val firstPivot = maxOf(historyStart + pivotSide, i - lookback + pivotSide)
+            val lastPivot = i - pivotSide
+            val highs = mutableListOf<PivotPoint>()
+            val lows = mutableListOf<PivotPoint>()
+            for (p in firstPivot..lastPivot) {
+                val local = rows.subList(p - pivotSide, p + pivotSide + 1)
+                val bar = rows[p]
+                if (bar.high == local.maxOf { it.high } && local.count { it.high == bar.high } == 1) highs += PivotPoint(p, bar.high)
+                if (bar.low == local.minOf { it.low } && local.count { it.low == bar.low } == 1) lows += PivotPoint(p, bar.low)
+            }
+            val tolerance = atr * 0.35
+            val supports = clusterPivotZones(lows, tolerance, rows, i, true, atr)
+            val resistances = clusterPivotZones(highs, tolerance, rows, i, false, atr)
+            val close = rows[i].close
+            val support = supports.filter { it.center < close }.maxByOrNull { it.center }
+            val resistance = resistances.filter { it.center > close }.minByOrNull { it.center }
+            if (support != null && resistance != null) {
+                val widthAtr = (resistance.center - support.center) / atr
+                if (widthAtr in 2.5..10.0) {
+                    val ema = TechnicalIndicators.ema(candles.map { it.close }, 20)
+                    val now = ema.lastOrNull()
+                    val prior = ema.getOrNull((ema.size - 11).coerceAtLeast(0))
+                    if (now != null && prior != null) {
+                        val bar = rows[i]
+                        val span = (bar.high - bar.low).coerceAtLeast(1e-9)
+                        val position = ((close - support.center) / (resistance.center - support.center)).coerceIn(0.0, 1.0)
+                        val label = classifyBoundaryOutcome(rows, i, support.center, resistance.center, atr)
+                        samples += BoundarySample(
+                            date = bar.date, outcome = label.first, widthAtr = widthAtr,
+                            emaDriftAtr = kotlin.math.abs(now - prior) / atr,
+                            supportAge = i - support.lastIndex, resistanceAge = i - resistance.lastIndex,
+                            minTouches = minOf(support.touches, resistance.touches),
+                            maxSpreadAtr = maxOf(support.spreadAtr, resistance.spreadAtr),
+                            minReactionAtr = minOf(support.medianReactionAtr, resistance.medianReactionAtr),
+                            position = position,
+                            nearestBoundaryAtr = minOf(close - support.center, resistance.center - close) / atr,
+                            bodyRatio = kotlin.math.abs(bar.close - bar.open) / span,
+                            closeLocation = ((bar.close - bar.low) / span).coerceIn(0.0, 1.0)
+                        )
+                    }
+                }
+            }
+            i += 5
+        }
+        return samples
+    }
+
     private data class RangeTrade(
         val entryDate: LocalDate,
         val exitDate: LocalDate,
