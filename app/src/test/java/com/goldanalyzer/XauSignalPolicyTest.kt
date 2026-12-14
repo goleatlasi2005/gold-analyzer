@@ -43,6 +43,7 @@ class XauSignalPolicyTest {
             stopLoss = 3980.0,
             takeProfit1 = 4020.0,
             takeProfit2 = 4040.0,
+            reasons = emptyList(),
             takeProfit3 = 4060.0,
             atr = 10.0
         )
@@ -71,7 +72,8 @@ class XauSignalPolicyTest {
             entryPrice = 4000.0,
             stopLoss = 0.0,
             takeProfit1 = 0.0,
-            takeProfit2 = 0.0
+            takeProfit2 = 0.0,
+            reasons = emptyList()
         )
         assertTrue(signal.buyEnabled)
         assertTrue(signal.sellEnabled)
