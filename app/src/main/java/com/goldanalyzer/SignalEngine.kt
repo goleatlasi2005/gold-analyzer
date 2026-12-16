@@ -9,6 +9,24 @@ enum class SignalType {
     HOLD
 }
 
+data class SignalThresholdPolicy(
+    val minimumBuyScore: Int?,
+    val minimumSellScore: Int?,
+    val minimumAdx: Double? = null
+)
+
+object XauSignalPolicy {
+    fun forInterval(intervalMinutes: Int?, isXauRepository: Boolean): SignalThresholdPolicy {
+        if (!isXauRepository) return SignalThresholdPolicy(40, 40)
+        return when (intervalMinutes) {
+            15 -> SignalThresholdPolicy(null, 50, minimumAdx = 20.0)
+            30 -> SignalThresholdPolicy(null, 40)
+            240 -> SignalThresholdPolicy(45, 45)
+            else -> SignalThresholdPolicy(40, 40)
+        }
+    }
+}
+
 data class TradingSignal(
     val type: SignalType,
     val score: Int,
@@ -22,7 +40,9 @@ data class TradingSignal(
     val confidencePercent: Int = 0,
     val trend: String = "نامشخص",
     val adx: Double? = null,
-    val atr: Double = 0.0
+    val atr: Double = 0.0,
+    val buyEnabled: Boolean = true,
+    val sellEnabled: Boolean = true
 )
 
 object SignalEngine {
@@ -31,12 +51,16 @@ object SignalEngine {
         candles: List<Candle>,
         nowMillis: Long = System.currentTimeMillis(),
         minimumCandles: Int = 200,
-        longEmaPeriod: Int = 200
+        longEmaPeriod: Int = 200,
+        minimumBuyScore: Int? = 40,
+        minimumSellScore: Int? = 40,
+        minimumAdx: Double? = null
     ): TradingSignal? {
 
-        if (minimumCandles <= 0 || longEmaPeriod <= 0) {
-            return null
-        }
+        if (minimumCandles <= 0 || longEmaPeriod <= 0) return null
+        if (minimumBuyScore != null && minimumBuyScore !in 1..100) return null
+        if (minimumSellScore != null && minimumSellScore !in 1..100) return null
+        if (minimumAdx != null && (!minimumAdx.isFinite() || minimumAdx < 0.0)) return null
 
                 val validCandles = candles
             .filter { candle ->
@@ -346,10 +370,11 @@ object SignalEngine {
 
         score = score.coerceIn(-100, 100)
 
-        val type = when {
-            score >= 40 -> SignalType.BUY
-            score <= -40 -> SignalType.SELL
-            else -> SignalType.HOLD
+        val adxPasses = minimumAdx == null || (adx != null && adx >= minimumAdx)
+        val type = if (adxPasses) {
+            resolveSignalType(score, minimumBuyScore, minimumSellScore)
+        } else {
+            SignalType.HOLD
         }
 
         val baseTrend = when {
@@ -393,7 +418,18 @@ object SignalEngine {
         }
 
         if (type == SignalType.HOLD) {
-            reasons.add("قدرت سیگنال برای ورود کافی نیست؛ فعلاً صبر")
+            when {
+                !adxPasses -> reasons.add(
+                    "قدرت روند (ADX) به حداقل لازم نرسیده و ورود فعلاً فیلتر شده است"
+                )
+                score > 0 && minimumBuyScore == null -> reasons.add(
+                    "سیگنال خرید این تایم‌فریم بر اساس ارزیابی تاریخی فعلاً غیرفعال است"
+                )
+                score < 0 && minimumSellScore == null -> reasons.add(
+                    "سیگنال فروش این تایم‌فریم بر اساس ارزیابی تاریخی فعلاً غیرفعال است"
+                )
+                else -> reasons.add("قدرت سیگنال برای ورود کافی نیست؛ فعلاً صبر")
+            }
         }
 
         return TradingSignal(
@@ -409,8 +445,20 @@ object SignalEngine {
             confidencePercent = abs(score).coerceIn(0, 100),
             trend = trend,
             adx = adx,
-            atr = atr
+            atr = atr,
+            buyEnabled = minimumBuyScore != null && adxPasses,
+            sellEnabled = minimumSellScore != null && adxPasses
         )
+    }
+
+    internal fun resolveSignalType(
+        score: Int,
+        minimumBuyScore: Int?,
+        minimumSellScore: Int?
+    ): SignalType = when {
+        minimumBuyScore != null && score >= minimumBuyScore -> SignalType.BUY
+        minimumSellScore != null && score <= -minimumSellScore -> SignalType.SELL
+        else -> SignalType.HOLD
     }
 
     /**
