@@ -94,10 +94,28 @@ jobs:
           print(f"XAU_LIVE_FETCH rows={len(rows)} first={rows[0][0]} last={rows[-1][0]}", flush=True)
           PY
 
-      - name: Run unit tests
+      - name: Run unit tests (retry Maven Central rate limits)
         env:
           TWELVE_DATA_CLIENT_TOKEN: ${{ secrets.TWELVE_DATA_CLIENT_TOKEN }}
-        run: gradle testDebugUnitTest
+        run: |
+          for attempt in 1 2 3; do
+            echo "Running unit tests (attempt $attempt/3)"
+            set +e
+            gradle testDebugUnitTest 2>&1 | tee "/tmp/gradle-tests-$attempt.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if grep -Eiq '429|Too Many Requests' "/tmp/gradle-tests-$attempt.log" && [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Maven Central rate limit detected; retrying in ${delay}s..."
+              sleep "$delay"
+              continue
+            fi
+            echo "Unit tests failed with exit code $status; not retrying non-rate-limit failures."
+            exit "$status"
+          done
 
       - name: Print XAU replay report
         if: always()
