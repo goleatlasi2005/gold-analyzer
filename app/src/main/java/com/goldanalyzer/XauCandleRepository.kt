@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import android.content.Context
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -28,6 +29,7 @@ import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 
 class XauCandleRepository(
+    context: Context,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -69,12 +71,14 @@ class XauCandleRepository(
                     return@withLock
                 }
 
+                val oldestRequestAt = requestStartTimes.peekFirst() ?: now
                 val waitMillis =
-                    60_000L - (now - requestStartTimes.peekFirst()) + 100L
+                    60_000L - (now - oldestRequestAt) + 100L
                 delay(waitMillis.coerceAtLeast(100L))
             }
         }
     }
+    private val historyStore = XauHistoryStore(context)
     private val cache = mutableMapOf<Int, CacheEntry>()
     private val lastAttemptAt = mutableMapOf<Int, Long>()
     private val lastFailureMessage = mutableMapOf<Int, String>()
@@ -96,6 +100,10 @@ class XauCandleRepository(
         forceRefresh: Boolean
     ): CandleSeries = withContext(Dispatchers.IO) {
 
+        if (!XauMarketSchedule.isOpen()) {
+            throw IOException("بازار انس در این ساعت تعطیل است؛ دریافت و تحلیل کندل‌ها تا زمان بازگشایی متوقف شد.")
+        }
+
         require(intervalMinutes in listOf(5, 15, 30, 60, 240, 0)) {
             "تایم‌فریم انس معتبر نیست"
         }
@@ -111,7 +119,13 @@ class XauCandleRepository(
 
         val task = cacheMutex.withLock {
 
-            val cached = cache[intervalMinutes]
+            val cached = cache[intervalMinutes] ?: historyStore
+                .readSeries(intervalMinutes)
+                ?.let { stored ->
+                    CacheEntry(stored.series, stored.savedAtMillis).also {
+                        cache[intervalMinutes] = it
+                    }
+                }
             val lastAttempt = lastAttemptAt[intervalMinutes]
             val retryAfterFailureAt = lastAttempt
                 ?.takeIf { cached == null || it > cached.savedAt }
@@ -180,17 +194,17 @@ class XauCandleRepository(
                         10
                     }
                     val fetched = fetchCandles(intervalMinutes, outputSize)
-                    val result = if (cached == null) {
-                        fetched
-                    } else {
-                        fetched.copy(
-                            candles = (cached.series.candles + fetched.candles)
-                                .associateBy { it.openTime }
-                                .values
-                                .sortedBy { it.openTime }
-                                .takeLast(5000)
-                        )
-                    }
+                    val mergedCandles = (cached?.series?.candles.orEmpty() + fetched.candles)
+                        .associateBy { it.openTime }
+                        .values
+                        .sortedBy { it.openTime }
+                        .takeLast(historyLimit(intervalMinutes))
+                    val result = fetched.copy(candles = mergedCandles)
+                    historyStore.upsert(
+                        intervalMinutes = intervalMinutes,
+                        candles = fetched.candles,
+                        fetchedAtMillis = fetched.sourceAsOfMillis ?: System.currentTimeMillis()
+                    )
 
                     cacheMutex.withLock {
                         cache[intervalMinutes] = CacheEntry(
@@ -252,6 +266,16 @@ class XauCandleRepository(
         }
     }
 
+    private fun historyLimit(intervalMinutes: Int): Int = when (intervalMinutes) {
+        5 -> 60_000
+        15 -> 20_000
+        30 -> 10_000
+        60 -> 6_000
+        240 -> 2_000
+        0 -> 5_200
+        else -> 5_000
+    }
+
     private suspend fun fetchCandles(
         intervalMinutes: Int,
         outputSize: Int
@@ -280,16 +304,24 @@ class XauCandleRepository(
         currentCoroutineContext().ensureActive()
         awaitRequestRateSlot()
         currentCoroutineContext().ensureActive()
+        if (!XauMarketSchedule.isOpen()) {
+            throw IOException("بازار انس هنگام انتظار برای نوبت درخواست تعطیل شد؛ درخواست Twelve Data ارسال نشد.")
+        }
         try {
-            httpClient.newCall(request).execute().use { response ->
-                currentCoroutineContext().ensureActive()
-                if (!response.isSuccessful) {
-                    error("خطای دریافت کندل انس از Twelve Data: ${response.code}")
+            return@withContext XauMarketSession.runIfOpen(
+                isOpen = { XauMarketSchedule.isOpen() },
+                closedMessage = "بازار انس هنگام آماده‌سازی درخواست تعطیل شد؛ درخواست Twelve Data ارسال نشد."
+            ) {
+                httpClient.newCall(request).execute().use { response ->
+                    currentCoroutineContext().ensureActive()
+                    if (!response.isSuccessful) {
+                        error("خطای دریافت کندل انس از Twelve Data: ${response.code}")
+                    }
+                    val body = response.body?.string()
+                        ?: error("پاسخی برای کندل‌های انس دریافت نشد")
+                    currentCoroutineContext().ensureActive()
+                    parseCandles(body, intervalMinutes)
                 }
-                val body = response.body?.string()
-                    ?: error("پاسخی برای کندل‌های انس دریافت نشد")
-                currentCoroutineContext().ensureActive()
-                return@withContext parseCandles(body, intervalMinutes)
             }
         } catch (e: CancellationException) {
             throw e
@@ -356,7 +388,7 @@ class XauCandleRepository(
                 high <= 0.0 || low <= 0.0 || close <= 0.0 || volume < 0.0 ||
                 high < low || high < maxOf(open, close) || low > minOf(open, close)) continue
 
-            if (intervalMinutes != 0 && openTime % durationMillis != 0L) continue
+            if (intervalMinutes != 0 && intervalMinutes != 240 && openTime % durationMillis != 0L) continue
             val candle = Candle(openTime, open, high, low, close, volume, closeTime)
             if (isValidCandle(candle)) candles.add(candle)
         }

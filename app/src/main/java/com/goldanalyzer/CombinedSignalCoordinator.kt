@@ -48,6 +48,10 @@ object CombinedSignalCoordinator {
         forceRefresh: Boolean = true
     ): XauAnalysisSnapshot = coroutineScope {
 
+        check(XauMarketSchedule.isOpen()) {
+            "بازار انس تعطیل است؛ تحلیل جدید تا زمان بازگشایی متوقف شد."
+        }
+
         require(
             selectedIntervalMinutes in listOf(5, 15, 30, 60, 240, 0)
         ) {
@@ -59,10 +63,17 @@ object CombinedSignalCoordinator {
         // دریافت هر تایم‌فریم فقط یک‌بار
         val seriesByInterval = mutableMapOf<Int, CandleSeries>()
         for (interval in intervals) {
+            check(XauMarketSchedule.isOpen()) {
+                "بازار انس در حین دریافت داده تعطیل شد؛ درخواست‌های بعدی متوقف شدند."
+            }
             seriesByInterval[interval] = repository.getCandles(
                 intervalMinutes = interval,
                 forceRefresh = forceRefresh
             )
+        }
+
+        check(XauMarketSchedule.isOpen()) {
+            "بازار انس تعطیل شد؛ تحلیل تایم‌فریم‌ها انجام نشد."
         }
 
         // تحلیل تمام تایم‌فریم‌ها با همان داده‌های دریافت‌شده
@@ -70,12 +81,17 @@ object CombinedSignalCoordinator {
             intervals
                 .map { interval ->
                     async {
-                        interval to TimeframeAnalysisStore.analyzeSeries(
-                            series = seriesByInterval.getValue(interval),
-                            repository = repository,
-                            intervalMinutes = interval.takeIf { it > 0 },
-                            nowMillis = nowMillis
-                        )
+                        XauMarketSession.runIfOpen(
+                            isOpen = { XauMarketSchedule.isOpen() },
+                            closedMessage = "بازار انس تعطیل شد؛ تحلیل جدید انجام نشد."
+                        ) {
+                            interval to TimeframeAnalysisStore.analyzeSeries(
+                                series = seriesByInterval.getValue(interval),
+                                repository = repository,
+                                intervalMinutes = interval.takeIf { it > 0 },
+                                nowMillis = nowMillis
+                            )
+                        }
                     }
                 }
                 .map { it.await() }

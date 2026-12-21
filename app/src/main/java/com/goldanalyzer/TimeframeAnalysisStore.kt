@@ -82,7 +82,10 @@ object TimeframeAnalysisStore {
                 candles = completedCandles,
                 nowMillis = nowMillis,
                 minimumCandles = config.minimumCandles,
-                longEmaPeriod = config.longEmaPeriod
+                longEmaPeriod = config.longEmaPeriod,
+                minimumBuyScore = config.minimumBuyScore,
+                minimumSellScore = config.minimumSellScore,
+                minimumAdx = config.minimumAdx
             )
 
             val result = TimeframeAnalysis(
@@ -135,7 +138,10 @@ object TimeframeAnalysisStore {
                 candles = completedCandles,
                 nowMillis = nowMillis,
                 minimumCandles = config.minimumCandles,
-                longEmaPeriod = config.longEmaPeriod
+                longEmaPeriod = config.longEmaPeriod,
+                minimumBuyScore = config.minimumBuyScore,
+                minimumSellScore = config.minimumSellScore,
+                minimumAdx = config.minimumAdx
             )
 
             val result = TimeframeAnalysis(
@@ -236,7 +242,10 @@ object TimeframeAnalysisStore {
         val label: String,
         val weightPercent: Int,
         val minimumCandles: Int,
-        val longEmaPeriod: Int
+        val longEmaPeriod: Int,
+        val minimumBuyScore: Int? = 40,
+        val minimumSellScore: Int? = 40,
+        val minimumAdx: Double? = null
     )
 
     private fun timeframeConfig(
@@ -244,7 +253,7 @@ object TimeframeAnalysisStore {
         repository: MarketCandleRepository
     ): TimeframeConfig {
 
-        return when (intervalMinutes) {
+        val baseConfig = when (intervalMinutes) {
 
             1 -> TimeframeConfig(
                 label = "۱ دقیقه",
@@ -302,5 +311,15 @@ object TimeframeAnalysisStore {
 
             else -> error("تایم‌فریم معتبر نیست")
         }
+
+        val thresholds = XauSignalPolicy.forInterval(
+            intervalMinutes = intervalMinutes,
+            isXauRepository = repository is XauCandleRepository
+        )
+        return baseConfig.copy(
+            minimumBuyScore = thresholds.minimumBuyScore,
+            minimumSellScore = thresholds.minimumSellScore,
+            minimumAdx = thresholds.minimumAdx
+        )
     }
 }

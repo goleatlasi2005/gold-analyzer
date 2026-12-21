@@ -201,7 +201,8 @@ val ayiarRepository = remember { AyiarRepository() }
 val ayiarMarketRepository = remember {
     AyiarMarketCandleRepository(ayiarRepository)
 }
-val xauCandleRepository = remember { XauCandleRepository() }
+val appContext = LocalContext.current.applicationContext
+val xauCandleRepository = remember(appContext) { XauCandleRepository(context = appContext) }
 val mesghalRepository = remember { MesghalRepository() }
 val dollarRepository = remember { DollarRepository(talasanjRepository) }
 val mesghalCandleRepository = remember {
@@ -485,6 +486,9 @@ suspend fun refreshXauMediumTermCombined() {
 }
 
 suspend fun refreshXauSnapshot(forceRefresh: Boolean = false) {
+    // در تعطیلی بازار، نه دریافت Twelve Data انجام می‌شود و نه تحلیل/سیگنال تازه.
+    if (!XauMarketSchedule.isOpen()) return
+
     xauSnapshotMutex.withLock {
 
         chartLoading = xauCandles == null
@@ -737,7 +741,17 @@ LaunchedEffect(selectedMarket, selectedTimeframe) {
 LaunchedEffect(selectedMarket, selectedTimeframe, appInForeground) {
     if (selectedMarket == "انس جهانی طلا" && appInForeground) {
         while (true) {
-            refreshXauSnapshot(forceRefresh = false)
+            val refreshWasRun = XauMarketSession.runRefreshCycle(
+                isOpen = { XauMarketSchedule.isOpen() },
+                waitUntilOpen = {
+                    // تا بازگشایی بازار صبر کن؛ سپس چرخه بعدی دریافت و تحلیل را اجرا می‌کند.
+                    delay(XauMarketSchedule.millisUntilNextOpen())
+                },
+                refresh = {
+                    refreshXauSnapshot(forceRefresh = false)
+                }
+            )
+            if (!refreshWasRun) continue
 
             val snapshotFailed =
                 chartError != null ||
@@ -745,8 +759,7 @@ LaunchedEffect(selectedMarket, selectedTimeframe, appInForeground) {
                 xauShortTermCombinedError != null ||
                 xauMediumTermCombinedError != null
 
-            // در صورت خطای دریافت، پس از ۳۰ ثانیه دوباره تلاش کن؛
-            // در حالت عادی زمان‌بندی بر اساس بسته‌شدن کندل باقی می‌ماند.
+            // در صورت خطا، پس از ۳۰ ثانیه تلاش کن؛ در حالت عادی پس از بسته‌شدن کندل.
             delay(
                 if (snapshotFailed) {
                     30_000L
@@ -1072,13 +1085,19 @@ if (selectedMarket != "طلای ۱۸ عیار" && selectedMarket != "دلار") 
                             refreshStatus = null  
                             try {  
                                 if (selectedMarket == "انس جهانی طلا") {
+                                    // قیمت‌های نمایشی مستقل می‌مانند؛ فقط درخواست کندل/تحلیل در تعطیلی متوقف است.
                                     refreshSelectedMarket()
-                                    // تازه‌سازی دستی: هر شش تایم‌فریم، دقیقاً یک درخواست مستقل.
-                                    refreshXauSnapshot(forceRefresh = true)
+                                    if (XauMarketSchedule.isOpen()) {
+                                        // تازه‌سازی دستی: هر شش تایم‌فریم، دقیقاً یک درخواست مستقل.
+                                        refreshXauSnapshot(forceRefresh = true)
+                                        refreshStatus = "به‌روزرسانی $selectedMarket انجام شد."
+                                    } else {
+                                        refreshStatus = "بازار انس تعطیل است؛ دریافت کندل و تحلیل تا ساعت بازگشایی متوقف است."
+                                    }
                                 } else {
                                     refreshSelectedMarket()
-                                }
-                                refreshStatus = "به‌روزرسانی $selectedMarket انجام شد."  
+                                    refreshStatus = "به‌روزرسانی $selectedMarket انجام شد."
+                                }  
                             } finally {  
                                 refreshing = false  
                             }  
